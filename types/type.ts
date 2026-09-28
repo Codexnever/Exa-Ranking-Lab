@@ -118,7 +118,7 @@ export interface RankingSnapshot {
     isVectorEnhanced?: boolean
     vectorCount?: number
     semanticProcessingTime?: number
-    // ✅ Config versioning — detects parameter changes between snapshots
+    //  Config versioning — detects parameter changes between snapshots
     // that would artificially inflate drift scores
     configHash?: string
     // ✅ Coverage gap — tracks how many results Exa returned vs requested

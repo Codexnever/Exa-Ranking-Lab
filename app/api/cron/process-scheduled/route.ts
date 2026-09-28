@@ -4,8 +4,8 @@ import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
 import { Query } from "node-appwrite"
 import { ExaClient } from "@/app/server/exa/exa-client"
-import { createHash } from "crypto"
 import type { QueryConfig, SearchResult } from "@/types/type"
+import { computeContentHash } from "@/utils/content-identity"
 
 import { driftAlertService }       from "@/app/services/DriftAlertService"
 import { algorithmUpdateDetector } from "@/lib/services/algorithm-detector"
@@ -21,7 +21,7 @@ const MAX_QUERIES_PER_RUN = 30
 const BATCH_SIZE          = 3
 const BATCH_DELAY_MS      = 500
 
-// ─── Weaviate singleton ───────────────────────────────────────────────────────
+// ─── Weaviate singleton ────────────────────────────────────────────────────────
 
 let _weaviateService: import("@/app/services/weaviate/weaviate-service").WeaviateService | null = null
 
@@ -128,13 +128,19 @@ async function executeOneQuery(
       const snippet  = r.snippet ?? r.summary ?? ""
       const url      = r.url     ?? ""
       const fulltext = r.text    ?? r.fullText ?? ""
-      let   domain   = r.domain  ?? ""
+
+      let domain = r.domain ?? ""
       if (!domain && url) {
         try { domain = new URL(url).hostname } catch { /* malformed */ }
       }
-      const contentHash = createHash("sha256")
-        .update(`${title}|${snippet}|${fulltext.slice(0, 5000)}|${url}`, "utf8")
-        .digest("hex")
+
+      // Hash stable document content, not Exa's generated snippet.
+      const contentHash = computeContentHash({
+        ...r,
+        title,
+        url,
+        fullText: fulltext,
+      } as SearchResult)
 
       return {
         ...r,
@@ -142,7 +148,10 @@ async function executeOneQuery(
         position:    idx + 1,
         domain,
         contentType: mapContentType(r.type),
-        title, snippet, url, contentHash,
+        title,
+        snippet,
+        url,
+        contentHash,
         timestamp: new Date(),
         score:     typeof r.score === "number" ? r.score : 0,
       } as SearchResult
@@ -188,11 +197,21 @@ async function executeOneQuery(
     await databaseService.queryService.updateQuery(query.id, { lastRun: new Date() })
     console.log(`[Cron:Query]  Updated lastRun for "${query.name}"`)
 
-    return { queryId: query.id, userId: query.userId, status: "success", snapshotId: snapshot.id }
+    return {
+      queryId: query.id,
+      userId: query.userId,
+      status: "success",
+      snapshotId: snapshot.id,
+    }
 
   } catch (err) {
     console.error(`[Cron:Query] ❌ Failed "${query.name}" (${query.id}): ${formatError(err)}`)
-    return { queryId: query.id, userId: query.userId, status: "error", error: formatError(err) }
+    return {
+      queryId: query.id,
+      userId: query.userId,
+      status: "error",
+      error: formatError(err),
+    }
   }
 }
 
@@ -225,12 +244,14 @@ async function handler(request: NextRequest) {
     console.log(`[Cron] Fetching all scheduled queries from Appwrite...`)
     const triggerUserId = request.headers.get("x-trigger-user-id")
     const allScheduled = await databaseService.queryService.getAllScheduledQueries()
+
     // This header is accepted only after CRON_SECRET authorization above. It
     // scopes browser-initiated manual runs to the authenticated user, while
     // GitHub Actions continues to process all users without the header.
     const scheduled = triggerUserId
       ? allScheduled.filter(query => query.userId === triggerUserId)
       : allScheduled
+
     console.log(`[Cron] Total scheduled queries found: ${scheduled.length}`)
 
     if (scheduled.length > 0) {
@@ -246,6 +267,7 @@ async function handler(request: NextRequest) {
     let due   = scheduled.filter(q => isQueryDue(q, now))
 
     console.log(`\n[Cron] Due queries: ${due.length} of ${scheduled.length} scheduled`)
+
     if (due.length === 0 && scheduled.length > 0) {
       scheduled.forEach(q => {
         const lastRunMs  = q.lastRun ? new Date(q.lastRun).getTime() : 0
@@ -254,6 +276,7 @@ async function handler(request: NextRequest) {
           : q.schedule?.frequency === "daily"  ? 1440
           : q.schedule?.frequency === "weekly" ? 10080
           : 0
+
         console.log(`[Cron]   • "${q.name}": ran ${diffMins}min ago, needs ${freqNeeded}min interval → ${diffMins >= freqNeeded ? "DUE" : "not due yet"}`)
       })
     }
@@ -263,7 +286,10 @@ async function handler(request: NextRequest) {
       return NextResponse.json({
         success: true,
         message: "No queries due",
-        processed: 0, succeeded: 0, failed: 0, skipped: 0,
+        processed: 0,
+        succeeded: 0,
+        failed: 0,
+        skipped: 0,
         runId,
         timestamp: new Date().toISOString(),
       })
@@ -280,16 +306,23 @@ async function handler(request: NextRequest) {
 
     async function getApiKey(userId: string): Promise<string | null> {
       if (apiKeyCache.has(userId)) return apiKeyCache.get(userId)!
+
       console.log(`[Cron] Fetching API key for userId=${userId}`)
+
       const settingsRes = await databases.listDocuments(
-        DATABASE_ID, COLLECTIONS.SETTINGS, [Query.equal("userId", userId)]
+        DATABASE_ID,
+        COLLECTIONS.SETTINGS,
+        [Query.equal("userId", userId)]
       )
+
       const key = (settingsRes?.documents?.[0]?.apiKey as string | undefined) ?? null
+
       if (key) {
         console.log(`[Cron]  API key found for userId=${userId}`)
       } else {
         console.warn(`[Cron] ⚠️  No API key found for userId=${userId} — queries will be skipped`)
       }
+
       apiKeyCache.set(userId, key)
       return key
     }
@@ -302,11 +335,12 @@ async function handler(request: NextRequest) {
       snapshotId?: string
       error?:      string
     }> = []
+
     let skipped = 0
 
     for (let i = 0; i < due.length; i += BATCH_SIZE) {
-      const batch     = due.slice(i, i + BATCH_SIZE)
-      const batchNum  = Math.floor(i / BATCH_SIZE) + 1
+      const batch        = due.slice(i, i + BATCH_SIZE)
+      const batchNum     = Math.floor(i / BATCH_SIZE) + 1
       const totalBatches = Math.ceil(due.length / BATCH_SIZE)
 
       console.log(`\n[Cron] --- Batch ${batchNum}/${totalBatches} (${batch.length} queries) ---`)
@@ -314,11 +348,17 @@ async function handler(request: NextRequest) {
       const batchResults = await Promise.allSettled(
         batch.map(async query => {
           const apiKey = await getApiKey(query.userId)
+
           if (!apiKey) {
             skipped++
             console.warn(`[Cron] ⚠️  Skipping "${query.name}" — no API key`)
-            return { queryId: query.id, userId: query.userId, status: "skipped" as const }
+            return {
+              queryId: query.id,
+              userId: query.userId,
+              status: "skipped" as const,
+            }
           }
+
           return executeOneQuery(query, apiKey)
         })
       )
@@ -326,6 +366,7 @@ async function handler(request: NextRequest) {
       for (const r of batchResults) {
         if (r.status === "fulfilled") {
           results.push(r.value)
+
           if (r.value.status === "success") {
             console.log(`[Cron]  Batch result: "${r.value.queryId}" succeeded → snapshot ${r.value.snapshotId}`)
           } else {
@@ -333,7 +374,12 @@ async function handler(request: NextRequest) {
           }
         } else {
           console.error(`[Cron] ❌ Batch promise rejected: ${formatError(r.reason)}`)
-          results.push({ queryId: "unknown", userId: "unknown", status: "error", error: formatError(r.reason) })
+          results.push({
+            queryId: "unknown",
+            userId: "unknown",
+            status: "error",
+            error: formatError(r.reason),
+          })
         }
       }
 
@@ -352,14 +398,17 @@ async function handler(request: NextRequest) {
     console.log(`[Cron] Starting bounded post-processing...`)
 
     const successByUser = new Map<string, string[]>()
+
     for (const r of succeeded) {
       if (!successByUser.has(r.userId)) successByUser.set(r.userId, [])
       successByUser.get(r.userId)!.push(r.queryId)
     }
 
     const queryMetaByUser = new Map<string, Array<{ id: string; name: string; category: string }>>()
+
     for (const q of due) {
       if (!queryMetaByUser.has(q.userId)) queryMetaByUser.set(q.userId, [])
+
       queryMetaByUser.get(q.userId)!.push({
         id:       q.id,
         name:     q.name,
@@ -368,6 +417,7 @@ async function handler(request: NextRequest) {
     }
 
     const postProcessing: Promise<void>[] = []
+
     for (const [userId, queryIds] of successByUser) {
       if (queryIds.length === 0) continue
 
@@ -376,14 +426,19 @@ async function handler(request: NextRequest) {
       const userPostProcessing = Promise.allSettled(
         queryIds.map(async qid => {
           console.log(`[Cron:PostProcess] Fetching snapshots for queryId=${qid}`)
+
           const snapshots = await databaseService.snapshotService.getSnapshots(qid, userId)
+
           console.log(`[Cron:PostProcess] Found ${snapshots.length} snapshots for queryId=${qid}`)
+
           if (snapshots.length < 2) {
             console.log(`[Cron:PostProcess] Skipping drift analysis for ${qid} — need 2+ snapshots, have ${snapshots.length}`)
             return null
           }
+
           const query = due.find(q => q.id === qid)
           if (!query) return null
+
           console.log(`[Cron:PostProcess] Running analyzeDrift for "${query.name}"`)
           return analyzeDrift(qid, query.name, snapshots)
         })
@@ -401,29 +456,42 @@ async function handler(request: NextRequest) {
 
         // Drift alerts
         console.log(`[Cron:PostProcess] Checking drift alert thresholds for userId=${userId}`)
+
         const alertResult = await driftAlertService.checkAndAlert(userId, driftResults)
+
         console.log(`[Cron:PostProcess] Alerts fired: ${alertResult.alertsFired} | Errors: ${alertResult.errors.length}`)
+
         if (alertResult.errors.length > 0) {
           console.warn(`[Cron:PostProcess] Alert errors:`, alertResult.errors)
         }
 
         // Algorithm update detection
         console.log(`[Cron:PostProcess] Running algorithm update detection for userId=${userId}`)
-        const queryMeta    = queryMetaByUser.get(userId) ?? []
+
+        const queryMeta = queryMetaByUser.get(userId) ?? []
         const updateEvents = await algorithmUpdateDetector.detect(driftResults, queryMeta, userId)
+
         console.log(`[Cron:PostProcess] Algorithm update events detected: ${updateEvents.length}`)
 
         if (updateEvents.length > 0) {
           updateEvents.forEach(e =>
-            console.log(`[Cron:PostProcess]   • ${e.category} — ${e.severity} (${Math.round(e.metrics.driftRate * 100)}% drift rate, avg score ${e.metrics.avgDriftScore.toFixed(1)}, ${e.confidence.score}% confidence)`)
+            console.log(
+              `[Cron:PostProcess]   • ${e.category} — ${e.severity} ` +
+              `(${Math.round(e.metrics.driftRate * 100)}% drift rate, ` +
+              `avg score ${e.metrics.avgDriftScore.toFixed(1)}, ` +
+              `${e.confidence.score}% confidence)`
+            )
           )
+
           await algorithmUpdateDetector.persistEvents(userId, updateEvents)
+
           console.log(`[Cron:PostProcess]  Persisted ${updateEvents.length} algorithm update event(s)`)
         }
 
       }).catch((err: unknown) => {
         console.error(`[Cron:PostProcess] ❌ Failed for userId=${userId}: ${formatError(err)}`)
       })
+
       postProcessing.push(userPostProcessing)
     }
 
@@ -431,12 +499,15 @@ async function handler(request: NextRequest) {
     await Promise.allSettled(postProcessing)
 
     const durationMs = Date.now() - startTime
+
     console.log(`\n${"=".repeat(60)}`)
     console.log(`[Cron] 🏁 Run ${runId} complete in ${durationMs}ms`)
     console.log(`[Cron] Processed: ${due.length} | Succeeded: ${succeeded.length} | Failed: ${failed.length} | Skipped: ${skipped}`)
+
     if (failed.length > 0) {
       failed.forEach(f => console.error(`[Cron]   ❌ ${f.queryId}: ${f.error}`))
     }
+
     console.log(`${"=".repeat(60)}\n`)
 
     return NextResponse.json({
@@ -452,9 +523,16 @@ async function handler(request: NextRequest) {
 
   } catch (err) {
     const durationMs = Date.now() - startTime
+
     console.error(`[Cron] ❌ Unexpected top-level error after ${durationMs}ms: ${formatError(err)}`)
+
     return NextResponse.json(
-      { success: false, error: "Scheduled processing failed", runId, durationMs },
+      {
+        success: false,
+        error: "Scheduled processing failed",
+        runId,
+        durationMs,
+      },
       { status: 500 }
     )
   }

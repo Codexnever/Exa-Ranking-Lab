@@ -4,10 +4,10 @@ import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
-import { createHash } from "crypto"
+import { computeContentHash } from "@/utils/content-identity"
 import type { SecurityContext, QueryConfig, SearchResult } from "@/types/type"
 
-// ✅ NEW: Coverage gap + config versioning utilities
+// Coverage gap + config versioning utilities
 import {
   computeConfigHash,
   computeCoverageGap,
@@ -168,7 +168,6 @@ async function executeQuery(
     const mappedResults: SearchResult[] = (exaResponse.results ?? []).map(
       (r, idx) => {
         const title    = r.title    ?? ""
-        const snippet  = r.snippet  ?? ""
         const url      = r.url      ?? ""
         const fulltext = r.fullText ?? ""
 
@@ -177,9 +176,13 @@ async function executeQuery(
           try { domain = new URL(url).hostname } catch { /* malformed URL */ }
         }
 
-        const contentHash = createHash("sha256")
-          .update(`${title}|${snippet}|${fulltext.slice(0, 5_000)}|${url}`, "utf8")
-          .digest("hex")
+        // Hash stable document content, not Exa's generated snippet.
+        const contentHash = computeContentHash({
+          ...r,
+          title,
+          url,
+          fullText: fulltext,
+        } as SearchResult)
 
         return {
           ...r,
@@ -188,7 +191,7 @@ async function executeQuery(
           domain,
           contentType: mapContentType((r as any).type),
           title,
-          snippet,
+          snippet: r.snippet ?? "",
           url,
           contentHash,
           timestamp:   new Date(),
@@ -203,14 +206,14 @@ async function executeQuery(
       `(Exa-reported searchTime: ${searchTime}ms, responseTime alias: ${responseTime}ms)`
     )
 
-    // ✅ NEW: compute config hash + coverage gap before creating snapshot
+    // Compute config and coverage metadata before creating the snapshot.
     const configHash   = computeConfigHash(query)
     const coverageGap  = computeCoverageGap(
       filters.numResults ?? 50,
       mappedResults.length
     )
 
-    // Log coverage gap for visibility
+    // Log coverage gap for visibility.
     if (coverageGap.status !== "full") {
       console.warn(
         `[QueryRun] Coverage gap for query ${queryId}: ` +
@@ -230,7 +233,7 @@ async function executeQuery(
         executedAt:    new Date().toISOString(),
         executionType: "manual",
         source:        "query_run_api",
-        // ✅ NEW: stored for drift contamination detection and coverage trend
+        // Stored for drift contamination detection and coverage trend.
         configHash,
         numRequested:  coverageGap.numRequested,
         numReturned:   coverageGap.numReturned,
@@ -273,7 +276,7 @@ async function executeQuery(
       coverageGap: {
         numRequested: coverageGap.numRequested,
         numReturned:  coverageGap.numReturned,
-        gap:          coverageGap.gap,
+        gap:           coverageGap.gap,
         status:       coverageGap.status,
       },
     })

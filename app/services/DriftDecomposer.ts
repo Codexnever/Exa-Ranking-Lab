@@ -228,29 +228,39 @@ export class DriftDecomposer {
         currHash !== ""
 
       // ── Content drift ────────────────────────────────────────────────────
-      if (contentChanged) {
-        const prevVector = input.prevEmbeddings.get(prevHash)
-        const currVector = input.currEmbeddings.get(currHash)
+let similarity: number | null = null
 
-        let similarity = 0
+if (contentChanged) {
+  const prevVector = input.prevEmbeddings.get(prevHash)
+  const currVector = input.currEmbeddings.get(currHash)
 
-        if (prevVector && currVector) {
-          similarity = cosineSimilarity(prevVector, currVector)
-        }
+  if (prevVector && currVector) {
+    const rawSimilarity = cosineSimilarity(
+      prevVector,
+      currVector,
+    )
 
-        // cosineSimilarity should normally already be bounded, but clamp
-        // here so malformed/edge-case values cannot create invalid scores.
-        similarity = Math.min(1, Math.max(0, similarity))
+    // cosineSimilarity should normally already be bounded, but clamp
+    // here so malformed/edge-case values cannot create invalid scores.
+    similarity = Number.isFinite(rawSimilarity)
+      ? Math.min(1, Math.max(0, rawSimilarity))
+      : null
+  }
 
-        const semanticDrop = 1 - similarity
+  // Only calculate semantic content drift when both embeddings
+  // are actually available. Missing embeddings are insufficient
+  // evidence to claim semantic content change.
+  if (similarity !== null) {
+    const semanticDrop = 1 - similarity
 
-        contentDriftTotal +=
-          semanticDrop *
-          currentWeight *
-          100
+    contentDriftTotal +=
+      semanticDrop *
+      currentWeight *
+      100
 
-        contentChangedUrls.push(currResult.url)
-      }
+    contentChangedUrls.push(currResult.url)
+  }
+}
 
       // ── Rerank drift ─────────────────────────────────────────────────────
       //

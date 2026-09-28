@@ -125,13 +125,13 @@ export async function GET(
 ) {
   try {
     const { id } = await params
-    // ✅ getCurrentUser inside try/catch — handles Appwrite/network errors
+    //  getCurrentUser inside try/catch — handles Appwrite/network errors
     const user = await getCurrentUser()
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
     const query = await databaseService.queryService.getQuery(id)
 
-    // ✅ Return 404 for both "not found" and "wrong owner" — don't leak existence
+    //  Return 404 for both "not found" and "wrong owner" — don't leak existence
     if (!query || query.userId !== user.$id) {
       return NextResponse.json({ error: "Query not found" }, { status: 404 })
     }
@@ -193,7 +193,6 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params
-    // ✅ Auth inside try/catch
     const user = await getCurrentUser()
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
@@ -202,8 +201,8 @@ export async function DELETE(
       return NextResponse.json({ error: "Query not found" }, { status: 404 })
     }
 
-    const ip            = request.headers.get("x-real-ip") ?? "unknown"
-    // ✅ parseUserAgent never throws — malformed header gets safe defaults
+    const ip = request.headers.get("x-real-ip") ?? "unknown"
+    //  parseUserAgent never throws — malformed header gets safe defaults
     const userAgentInfo = parseUserAgent(request.headers.get("x-user-agent"))
 
     const success = await databaseService.queryService.deleteQuery(id, {
@@ -216,7 +215,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Failed to delete query" }, { status: 500 })
     }
 
-    // ✅ Trimmed access log — no full query object
+    //  Trimmed access log — no full query object
     await databaseService.accessLogService.logAccess(
       user.$id,
       "delete_query",

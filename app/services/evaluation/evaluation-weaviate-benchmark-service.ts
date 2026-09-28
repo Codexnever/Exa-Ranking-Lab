@@ -70,11 +70,10 @@ export class EvaluationWeaviateBenchmarkService {
       );
     }
 
-    const accepted = await this.judgments.getAcceptedJudgmentsForEvaluationQuery(
-      userId,
-      datasetVersionId,
-      evaluationQueryId,
-    );
+    const accepted = await this.judgments.listAcceptedJudgments(
+  datasetVersionId,
+  evaluationQueryId,
+);
     if (
       accepted.some(
         judgment =>

@@ -155,6 +155,24 @@ export function StrategyLab({
     [executionError, setExecutionError] = useState("");
   const activeStrategies = strategies.filter(strategy => strategy.status === "active"),
     selectedCoverage = missingExecutionCoverage(executions, strategyIds, queryIds);
+    // Inside StrategyLab, add this alongside selectedCoverage:
+const ambiguousExecutions = strategyIds.flatMap(strategyId =>
+  queryIds
+    .map(queryId => ({
+      strategyId,
+      queryId,
+      matching: executions.filter(
+        e => e.strategyId === strategyId && e.evaluationQueryId === queryId,
+      ),
+    }))
+    .filter(item => item.matching.length > 1),
+);
+
+const executionSelections = ambiguousExecutions.map(item => ({
+  strategyId: item.strategyId,
+  evaluationQueryId: item.queryId,
+  executionId: latestExecution(executions, item.strategyId, item.queryId)!.id,
+}));
   return (
     <div className="space-y-6">
       <header>
@@ -426,8 +444,13 @@ export function StrategyLab({
               selectedCoverage.length > 0
             }
             onClick={() =>
-              onBenchmark({ strategyIds, evaluationQueryIds: queryIds, cutoffs: [5, 10, 50] })
-            }
+  onBenchmark({
+    strategyIds,
+    evaluationQueryIds: queryIds,
+    cutoffs: [5, 10, 50],
+    ...(executionSelections.length ? { executionSelections } : {}),
+  })
+}
           >
             Run Strategy Benchmark
           </Button>

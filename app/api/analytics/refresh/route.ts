@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
           })
 
 
-          // ✅ Spread first, explicit fields last — position/id never overridden
+          //  Spread first, explicit fields last — position/id never overridden
           const mappedResults: SearchResult[] = (exaResults?.results ?? []).map(
             (r: any, idx: number) => {
               const title   = r.title   ?? ""
@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
                 try { domain = new URL(url).hostname } catch { /* malformed */ }
               }
 
-              const contentHash = createHash("sha256").update(`${title}|${snippet}|${fulltext.slice(0, 5000)}|${url}`, "utf8")
+              const contentHash = createHash("sha256").update(`${title}|${fulltext.slice(0, 5000)}|${url}`, "utf8")
                 .digest("hex")
 
               return {
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
                 id:          r.id ?? `${query.id}_${idx}`,
                 position:    idx + 1,
                 domain,
-                contentType: mapContentType(r.type),  // ✅ no "auto"
+                contentType: mapContentType(r.type),
                 title,
                 snippet,
                 url,

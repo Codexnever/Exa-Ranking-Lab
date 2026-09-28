@@ -3,7 +3,7 @@
 // Uses Google Gemini Embedding 2 (gemini-embedding-2-preview) for vectors.
 // Requires: GEMINI_API_KEY, WEAVIATE_URL, WEAVIATE_API_KEY env vars.
 //
-// ⚠️  UNIFIED SCHEMA: this Weaviate instance has a 1-collection limit
+//     UNIFIED SCHEMA: this Weaviate instance has a 1-collection limit
 //     (USAGE_LIMIT_EXCEEDED on 2nd class creation). All record types
 //     (search results, query intents, drift patterns) live in a SINGLE
 //     collection "ExaRankingData" distinguished by a `recordType` property.
@@ -24,36 +24,34 @@ import {
 // ─── Public types ─────────────────────────────────────────────────────────────
 
 export interface SimilarQuery {
-  id:         string
-  name:       string
-  query:      string
-  category:   QueryConfig["category"]
-  userId:     string
-  createdAt:  Date
-  lastRun?:   Date
+  id: string
+  name: string
+  query: string
+  category: QueryConfig["category"]
+  userId: string
+  createdAt: Date
+  lastRun?: Date
   similarity: number
 }
 
 export interface SearchHit {
-  id:                string
-  url:               string
-  title:             string
-  snippet:           string
-  domain:            string
-  position:          number
-  score:             number
-  contentHash:       string
-  timestamp:         Date
-  similarity:        number
-  semanticDistance:  number
+  id: string
+  url: string
+  title: string
+  snippet: string
+  domain: string
+  position: number
+  score: number
+  contentHash: string
+  timestamp: Date
+  similarity: number
+  semanticDistance: number
 }
 
 type ExaCategory =
   | "company" | "research paper" | "news" | "pdf"
   | "github" | "tweet" | "personal site"
   | "linkedin profile" | "financial report"
-
-export type WeaviateQuantization = "none" | "rq-8"
 
 interface WeaviateClassDefinition {
   class?: string
@@ -62,10 +60,22 @@ interface WeaviateClassDefinition {
   [key: string]: unknown
 }
 
-export function getRequestedWeaviateQuantization(value = process.env.WEAVIATE_QUANTIZATION): WeaviateQuantization {
+export type WeaviateQuantization = "none" | "rq-8"
+
+type WeaviateQuantizationStatus = "none" | "rq-8" | "hfresh"
+
+export function getRequestedWeaviateQuantization(
+  value = process.env.WEAVIATE_QUANTIZATION,
+): WeaviateQuantization {
   const normalized = value?.trim().toLowerCase() || "none"
-  if (normalized === "none" || normalized === "rq-8") return normalized
-  throw new Error("WEAVIATE_QUANTIZATION must be either 'none' or 'rq-8'")
+
+  if (normalized === "none" || normalized === "rq-8") {
+    return normalized
+  }
+
+  throw new Error(
+    "WEAVIATE_QUANTIZATION must be either 'none' or 'rq-8'",
+  )
 }
 
 export function planNativeRqUpdate(
@@ -75,10 +85,12 @@ export function planNativeRqUpdate(
 ): {
   action: "none" | "update"
   classDefinition: WeaviateClassDefinition
-  status: WeaviateQuantization
+  status: WeaviateQuantizationStatus
 } {
-  // App is not managing quantization.
-  // Leave whatever Weaviate already has completely untouched.
+  /*
+   * If the application is not managing quantization, leave the
+   * existing Weaviate configuration completely untouched.
+   */
   if (requested === "none") {
     return {
       action: "none",
@@ -88,13 +100,54 @@ export function planNativeRqUpdate(
   }
 
   const config = existing.vectorIndexConfig ?? {}
-  const rq = config.rq as { enabled?: boolean; bits?: number } | undefined
+  const vectorIndexType = String(
+    existing.vectorIndexType ?? "hnsw",
+  ).toLowerCase()
 
-  // rq-8 was explicitly requested.
+  /*
+   * HFresh is special.
+   *
+   * HFresh requires RQ and Weaviate fixes HFresh RQ at 1 bit.
+   * Therefore:
+   *
+   *   vectorIndexType = "hfresh"
+   *   rq.enabled       = true
+   *   rq.bits          = 1
+   *
+   * is a valid, expected configuration.
+   *
+   * We must NOT try to change this to RQ-8.
+   *
+   * The requested application setting "rq-8" means:
+   * "use RQ-8 when this service is creating/managing a compatible
+   * collection."
+   *
+   * It does not mean:
+   * "force every existing collection to become RQ-8."
+   */
+  if (vectorIndexType === "hfresh") {
+    return {
+      action: "none",
+      classDefinition: existing,
+      status: "hfresh",
+    }
+  }
+
+  const rq = config.rq as
+    | {
+      enabled?: boolean
+      bits?: number
+    }
+    | undefined
+
+  /*
+   * Existing configurable RQ.
+   */
   if (rq?.enabled) {
     if ((rq.bits ?? 8) !== 8) {
       throw new Error(
-        "Existing Weaviate RQ uses a conflicting bit width; it will not be overwritten"
+        `Existing Weaviate RQ uses a conflicting bit width (${rq.bits}); ` +
+        "it will not be overwritten",
       )
     }
 
@@ -105,7 +158,9 @@ export function planNativeRqUpdate(
     }
   }
 
-  const [major, minor] = serverVersion.split(".").map(Number)
+  const [major, minor] = serverVersion
+    .split(".")
+    .map(Number)
 
   if (
     !Number.isFinite(major) ||
@@ -114,22 +169,31 @@ export function planNativeRqUpdate(
     (major === 1 && minor < 32)
   ) {
     throw new Error(
-      `WEAVIATE_QUANTIZATION=rq-8 requires Weaviate 1.32+; detected ${serverVersion}`
+      `WEAVIATE_QUANTIZATION=rq-8 requires Weaviate 1.32+; detected ${serverVersion}`,
     )
   }
 
-  if ((existing.vectorIndexType ?? "hnsw") !== "hnsw") {
+  /*
+   * In-place native RQ-8 enablement is only supported for HNSW.
+   */
+  if (vectorIndexType !== "hnsw") {
     throw new Error(
-      "WEAVIATE_QUANTIZATION=rq-8 in-place enablement is limited to HNSW collections"
+      `WEAVIATE_QUANTIZATION=rq-8 in-place enablement is limited to HNSW collections; ` +
+      `existing index type is "${vectorIndexType}"`,
     )
   }
 
+  /*
+   * Never replace another existing quantizer in place.
+   */
   for (const name of ["bq", "pq", "sq"] as const) {
-    const quantizer = config[name] as { enabled?: boolean } | undefined
+    const quantizer = config[name] as
+      | { enabled?: boolean }
+      | undefined
 
     if (quantizer?.enabled) {
       throw new Error(
-        `Existing Weaviate ${name.toUpperCase()} quantization will not be overwritten`
+        `Existing Weaviate ${name.toUpperCase()} quantization will not be overwritten`,
       )
     }
   }
@@ -190,13 +254,13 @@ export function buildSearchResultWhere(
     operands.push(scope.snapshotIds.length === 1
       ? { path: ["snapshotId"], operator: "Equal", valueText: scope.snapshotIds[0] }
       : {
-          operator: "Or",
-          operands: scope.snapshotIds.map(snapshotId => ({
-            path: ["snapshotId"],
-            operator: "Equal",
-            valueText: snapshotId,
-          })),
-        })
+        operator: "Or",
+        operands: scope.snapshotIds.map(snapshotId => ({
+          path: ["snapshotId"],
+          operator: "Equal",
+          valueText: snapshotId,
+        })),
+      })
   }
   return { operator: "And" as const, operands }
 }
@@ -254,6 +318,7 @@ export interface ContentAnomaly {
   queryId: string
   url?: string
   title?: string
+  description: string
   position?: number
   timestamp?: string
   anomalyScore: number
@@ -285,6 +350,7 @@ export function calculateFullVectorAnomalies(rows: VectorAnomalyRow[]): ContentA
     const deviation = Math.sqrt(similarities.reduce((sum, value) => sum + (value - mean) ** 2, 0) / similarities.length)
     items.forEach(({ row }, index) => {
       if (similarities[index] >= mean - 2 * deviation) return
+      const dropPct = Math.round((mean - similarities[index]) * 100)
       anomalies.push({
         type: "content_anomaly",
         queryId,
@@ -296,6 +362,7 @@ export function calculateFullVectorAnomalies(rows: VectorAnomalyRow[]): ContentA
         avgSimilarity: similarities[index],
         expectedSimilarity: mean,
         detectionMethod: "full-vector cosine centroid",
+        description: `Content similarity to its query's cluster centroid is ${dropPct} points below the expected average — this result may have drifted from the rest of the ranking or been mismatched.`,
       })
     })
   }
@@ -317,11 +384,11 @@ function formatError(err: unknown): string {
   if (err && typeof err === "object") {
     const e = err as Record<string, unknown>
     const parts: string[] = []
-    if (e.message)    parts.push(String(e.message))
-    if (e.code)        parts.push(`code=${e.code}`)
-    if (e.status)      parts.push(`status=${e.status}`)
-    if (e.errorCode)   parts.push(`errorCode=${e.errorCode}`)
-    if (parts.length)  return parts.join(" | ")
+    if (e.message) parts.push(String(e.message))
+    if (e.code) parts.push(`code=${e.code}`)
+    if (e.status) parts.push(`status=${e.status}`)
+    if (e.errorCode) parts.push(`errorCode=${e.errorCode}`)
+    if (parts.length) return parts.join(" | ")
     try { return JSON.stringify(e) } catch { return String(e) }
   }
   return String(err)
@@ -352,9 +419,9 @@ export function classifyWeaviateFailure(err: unknown): "cancelled" | "timeout" |
 //     asymmetric embeddings that could improve search relevance but would
 //     require re-embedding all stored vectors if adopted later.
 
-const GEMINI_MODEL  = "gemini-embedding-2-preview"
-const GEMINI_BASE   = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`
-const GEMINI_DIM    = 768
+const GEMINI_MODEL = "gemini-embedding-2-preview"
+const GEMINI_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`
+const GEMINI_DIM = 768
 const GEMINI_MAX_CHARS = 16_000
 const GEMINI_BATCH_LIMIT = 100
 const GEMINI_CACHE_NAMESPACE: EmbeddingCacheNamespace = {
@@ -374,11 +441,11 @@ function getGeminiApiKey(): string {
 async function fetchGeminiEmbedding(text: string): Promise<number[]> {
   const key = getGeminiApiKey()
   const res = await fetch(`${GEMINI_BASE}:embedContent?key=${key}`, {
-    method:  "POST",
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model:    `models/${GEMINI_MODEL}`,
-      content:  { parts: [{ text: text.slice(0, GEMINI_MAX_CHARS) }] },
+      model: `models/${GEMINI_MODEL}`,
+      content: { parts: [{ text: text.slice(0, GEMINI_MAX_CHARS) }] },
       taskType: "SEMANTIC_SIMILARITY",
       outputDimensionality: GEMINI_DIM,
     }),
@@ -403,12 +470,12 @@ async function fetchGeminiBatchEmbeddings(texts: string[]): Promise<number[][]> 
   for (let i = 0; i < texts.length; i += GEMINI_BATCH_LIMIT) {
     const chunk = texts.slice(i, i + GEMINI_BATCH_LIMIT)
     const res = await fetch(`${GEMINI_BASE}:batchEmbedContents?key=${key}`, {
-      method:  "POST",
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         requests: chunk.map(text => ({
-          model:    `models/${GEMINI_MODEL}`,
-          content:  { parts: [{ text: text.slice(0, GEMINI_MAX_CHARS) }] },
+          model: `models/${GEMINI_MODEL}`,
+          content: { parts: [{ text: text.slice(0, GEMINI_MAX_CHARS) }] },
           taskType: "SEMANTIC_SIMILARITY",
           outputDimensionality: GEMINI_DIM,
         })),
@@ -434,10 +501,10 @@ async function fetchGeminiBatchEmbeddings(texts: string[]): Promise<number[][]> 
 
 class TokenAwareChunker {
   constructor(
-    private maxTokens      = 380,
-    private overlapTokens  = 40,
+    private maxTokens = 380,
+    private overlapTokens = 40,
     private minChunkTokens = 120
-  ) {}
+  ) { }
 
   async chunk(text: string): Promise<string[]> {
     if (!text?.trim()) return []
@@ -458,7 +525,7 @@ class TokenAwareChunker {
         chunks.push(buf.join("\n"))
         if (this.overlapTokens > 0) {
           const back = this.takeLastTokens(buf.join("\n"), this.overlapTokens)
-          buf       = back ? [back] : []
+          buf = back ? [back] : []
           bufTokens = this.estimateTokens(back)
         } else {
           buf = []; bufTokens = 0
@@ -521,29 +588,29 @@ export const COLLECTION_NAME = "ExaRankingData"
 export const LEGACY_CLASS_NAMES = ["SearchResult", "QueryIntent", "DriftPattern"]
 
 export class WeaviateService {
-  private _client!:     WeaviateClient
-  private isConnected   = false
-  private initPromise:  Promise<void> | null = null
+  private _client!: WeaviateClient
+  private isConnected = false
+  private initPromise: Promise<void> | null = null
 
   //  Circuit breaker — after a failed initialize(), don't retry for a
   //    cooldown period. Without this, every query run (run/route.ts)
   //    calls initialize() again, which re-hits the same rate limit and
   //    produces a fresh 429 on every single request.
-  private lastInitError:     { time: number; error: unknown } | null = null
+  private lastInitError: { time: number; error: unknown } | null = null
   private readonly INIT_RETRY_COOLDOWN_MS = 60_000   // 1 minute
 
   private readonly embeddingCache = createEmbeddingCacheFromEnvironment()
 
   private chunker: TokenAwareChunker
-  private quantizationStatus: "none" | "rq-8" = "none"
+  private quantizationStatus: WeaviateQuantizationStatus = "none"
 
-  private readonly MAX_RETRIES        = 3
-  private readonly RETRY_DELAY        = 2000
+  private readonly MAX_RETRIES = 3
+  private readonly RETRY_DELAY = 2000
   private readonly CONNECTION_TIMEOUT = 30_000
-  private readonly BATCH_SIZE         = 20
+  private readonly BATCH_SIZE = 20
 
   constructor() {
-    this.chunker     = new TokenAwareChunker(380, 40, 120)
+    this.chunker = new TokenAwareChunker(380, 40, 120)
   }
 
   get client(): WeaviateClient {
@@ -557,7 +624,7 @@ export class WeaviateService {
     if (this.isConnected) return
     if (this.initPromise) return this.initPromise
 
-    // ✅ Circuit breaker — if we failed recently, don't retry yet.
+    //  Circuit breaker — if we failed recently, don't retry yet.
     //    Throws the SAME cached error so callers see a consistent message,
     //    without making another network call that will likely also 429.
     if (this.lastInitError) {
@@ -565,7 +632,7 @@ export class WeaviateService {
       if (elapsed < this.INIT_RETRY_COOLDOWN_MS) {
         const waitSec = Math.ceil((this.INIT_RETRY_COOLDOWN_MS - elapsed) / 1000)
         throw new Error(
-          `[WeaviateService] Skipping init — recent failure ${Math.round(elapsed/1000)}s ago ` +
+          `[WeaviateService] Skipping init — recent failure ${Math.round(elapsed / 1000)}s ago ` +
           `(retry in ${waitSec}s). Original error: ${formatError(this.lastInitError.error)}`
         )
       }
@@ -576,7 +643,7 @@ export class WeaviateService {
     this.initPromise = this._doInitialize()
     try {
       await this.initPromise
-      this.lastInitError = null   // ✅ clear on success
+      this.lastInitError = null
     } catch (err) {
       this.lastInitError = { time: Date.now(), error: err }
       throw err
@@ -586,34 +653,81 @@ export class WeaviateService {
   }
 
   private async _doInitialize(): Promise<void> {
-    const url = process.env.WEAVIATE_URL    ?? ""
+    const url = process.env.WEAVIATE_URL ?? ""
     const key = process.env.WEAVIATE_API_KEY ?? ""
 
     if (!url) throw new Error("[WeaviateService] WEAVIATE_URL not set")
     if (!key) throw new Error("[WeaviateService] WEAVIATE_API_KEY not set")
-    // ✅ Fail fast if Gemini key missing — every embedding call needs it
+
+    // Fail fast if Gemini key missing
     getGeminiApiKey()
 
-    console.log(`[WeaviateService] Initializing with URL: ${url}`)
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    console.log("[WeaviateService] INITIALIZATION START")
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+
+    console.log("[WeaviateService] URL:", url)
+    console.log(
+      "[WeaviateService] Requested quantization:",
+      process.env.WEAVIATE_QUANTIZATION ?? "(not set)",
+    )
+
+    // Do NOT print the API key.
+    console.log(
+      "[WeaviateService] API key:",
+      key ? "configured" : "missing",
+    )
+
+    console.log("[WeaviateService] Initializing client...")
 
     this._client = weaviate.client({
       scheme: "https",
-      host:   url,
+      host: url,
       apiKey: new ApiKey(key),
-      headers: { "X-Request-Timeout": this.CONNECTION_TIMEOUT.toString() },
+      headers: {
+        "X-Request-Timeout": this.CONNECTION_TIMEOUT.toString(),
+      },
     })
 
+    console.log("[WeaviateService] Client initialized")
     console.log("[WeaviateService] Testing connection...")
+
     const meta = await this.withRetry(
       () => this._client.misc.metaGetter().do(),
-      "Connection test"
+      "Connection test",
     )
-    const version = (meta as any)?.version ?? (meta as any)?.info?.version ?? "unknown"
+
+    const version =
+      (meta as any)?.version ??
+      (meta as any)?.info?.version ??
+      "unknown"
+
     console.log("[WeaviateService] Weaviate version:", version)
 
+    // Useful metadata, but avoid dumping the whole response if it contains
+    // unnecessary/internal information.
+    console.log("[WeaviateService] Server metadata:", {
+      version,
+      hostname: (meta as any)?.hostname ?? "unknown",
+      modules: (meta as any)?.modules
+        ? Object.keys((meta as any).modules)
+        : [],
+    })
+
+    console.log("[WeaviateService] Running ensureSchema()...")
     await this.ensureSchema(version)
+
     this.isConnected = true
-    console.log(`[WeaviateService] Ready. Native quantization: ${this.quantizationStatus}`)
+
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    console.log("[WeaviateService] INITIALIZATION COMPLETE")
+    console.log("[WeaviateService] Final native quantization status:", {
+      requested:
+        process.env.WEAVIATE_QUANTIZATION ?? "(not set)",
+      applied: this.quantizationStatus,
+      weaviateVersion: version,
+    })
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
   }
 
   // ── Schema (unified single collection) ─────────────────────────────────────
@@ -629,21 +743,68 @@ export class WeaviateService {
     const names = new Set(classes.map(collection => collection.class))
 
     if (names.has(COLLECTION_NAME)) {
-      console.log(`[WeaviateService] Collection "${COLLECTION_NAME}" already exists.`)
-      const collection = classes.find(candidate => candidate.class === COLLECTION_NAME)!
-      const plan = planNativeRqUpdate(collection, getRequestedWeaviateQuantization(), serverVersion)
+      console.log(
+        `[WeaviateService] Collection "${COLLECTION_NAME}" already exists.`,
+      )
+
+      const collection = classes.find(
+        candidate => candidate.class === COLLECTION_NAME,
+      )
+
+      if (!collection) {
+        throw new Error(
+          `[WeaviateService] Collection "${COLLECTION_NAME}" was reported as existing, ` +
+          "but its class definition could not be found.",
+        )
+      }
+
+      console.log(
+        "[WeaviateService] Existing vector configuration:",
+        JSON.stringify(
+          {
+            vectorIndexType: collection.vectorIndexType,
+            vectorIndexConfig: collection.vectorIndexConfig,
+          },
+          null,
+          2,
+        ),
+      )
+
+      const requestedQuantization =
+        getRequestedWeaviateQuantization()
+
+      const plan = planNativeRqUpdate(
+        collection,
+        requestedQuantization,
+        serverVersion,
+      )
+
       this.quantizationStatus = plan.status
+
+      if (plan.status === "hfresh") {
+        console.log(
+          "[WeaviateService] Existing collection uses HFresh. " +
+          "HFresh manages its own mandatory RQ configuration; " +
+          "leaving it unchanged.",
+        )
+      }
+
       if (plan.action === "update") {
         await this.withRetry(
           () => this.updateClassDefinition(plan.classDefinition),
           `Enable native RQ-8 on ${COLLECTION_NAME}`,
         )
-        console.warn("[WeaviateService] Enabled native RQ-8. This quantizer cannot be disabled in place.")
+
+        console.warn(
+          "[WeaviateService] Enabled native RQ-8. " +
+          "This quantizer cannot be disabled in place.",
+        )
       }
+
       return
     }
 
-    // ✅ Warn if legacy classes are occupying the only collection slot
+    // Warn if legacy classes are occupying the only collection slot
     const legacyPresent = LEGACY_CLASS_NAMES.filter(n => names.has(n))
     if (legacyPresent.length > 0) {
       console.warn(
@@ -656,10 +817,12 @@ export class WeaviateService {
     const requestedQuantization = getRequestedWeaviateQuantization()
     if (requestedQuantization === "rq-8") {
       planNativeRqUpdate({ vectorIndexType: "hnsw" }, requestedQuantization, serverVersion)
+      console.log(`[WeaviateService] Creating collection "${COLLECTION_NAME}" with native quantization: ${requestedQuantization} & ${requestedQuantization === "rq-8" ? "RQ-8 enabled" : "no quantization"}`)
+
     }
     const unifiedClass = {
-      class:       COLLECTION_NAME,
-      vectorizer:  "none",
+      class: COLLECTION_NAME,
+      vectorizer: "none",
       vectorIndexType: "hnsw",
       ...(requestedQuantization === "rq-8"
         ? { vectorIndexConfig: { rq: { enabled: true, bits: 8, rescoreLimit: 20 } } }
@@ -667,40 +830,40 @@ export class WeaviateService {
       description: "Unified collection for search results, query intents, and drift patterns",
       properties: [
         // ── Discriminator ──────────────────────────────────────────────────
-        { name: "recordType",         dataType: ["text"]   },  // search_result | query_intent | drift_pattern
+        { name: "recordType", dataType: ["text"] },  // search_result | query_intent | drift_pattern
 
         // ── Common fields ───────────────────────────────────────────────────
-        { name: "userId",             dataType: ["text"]   },
-        { name: "queryId",            dataType: ["text"]   },
-        { name: "timestamp",          dataType: ["date"]   },
-        { name: "binaryCode",         dataType: ["blob"]   },
-        { name: "pqCode",             dataType: ["blob"]   },
-        { name: "quantizationMethod", dataType: ["text"]   },
+        { name: "userId", dataType: ["text"] },
+        { name: "queryId", dataType: ["text"] },
+        { name: "timestamp", dataType: ["date"] },
+        { name: "binaryCode", dataType: ["blob"] },
+        { name: "pqCode", dataType: ["blob"] },
+        { name: "quantizationMethod", dataType: ["text"] },
 
         // ── search_result fields ────────────────────────────────────────────
-        { name: "url",                dataType: ["text"]   },
-        { name: "title",              dataType: ["text"]   },
-        { name: "snippet",            dataType: ["text"]   },
-        { name: "domain",             dataType: ["text"]   },
-        { name: "position",           dataType: ["int"]    },
-        { name: "score",              dataType: ["number"] },
-        { name: "snapshotId",         dataType: ["text"]   },
-        { name: "contentHash",        dataType: ["text"]   },
-        { name: "category",           dataType: ["text"]   },
+        { name: "url", dataType: ["text"] },
+        { name: "title", dataType: ["text"] },
+        { name: "snippet", dataType: ["text"] },
+        { name: "domain", dataType: ["text"] },
+        { name: "position", dataType: ["int"] },
+        { name: "score", dataType: ["number"] },
+        { name: "snapshotId", dataType: ["text"] },
+        { name: "contentHash", dataType: ["text"] },
+        { name: "category", dataType: ["text"] },
 
         // ── query_intent fields ─────────────────────────────────────────────
-        { name: "name",               dataType: ["text"]   },
-        { name: "query",              dataType: ["text"]   },
-        { name: "lastRun",            dataType: ["date"]   },
+        { name: "name", dataType: ["text"] },
+        { name: "query", dataType: ["text"] },
+        { name: "lastRun", dataType: ["date"] },
 
         // ── drift_pattern fields ────────────────────────────────────────────
-        { name: "previousSnapshotId", dataType: ["text"]   },
-        { name: "driftScore",         dataType: ["number"] },
-        { name: "contentChanges",     dataType: ["int"]    },
+        { name: "previousSnapshotId", dataType: ["text"] },
+        { name: "driftScore", dataType: ["number"] },
+        { name: "contentChanges", dataType: ["int"] },
       ],
     }
-
     try {
+      console.log(`[WeaviateService] Creating collection "${COLLECTION_NAME}" with native quantization: ${requestedQuantization} & ${requestedQuantization === "rq-8" ? "RQ-8 enabled" : "no quantization"}`)
       await this.withRetry(
         () => this._client.schema.classCreator().withClass(unifiedClass).do(),
         `Create collection ${COLLECTION_NAME}`
@@ -803,14 +966,14 @@ export class WeaviateService {
 
   private inferExaCategory(domain: string, title: string, snippet = ""): ExaCategory {
     const d = domain.toLowerCase(), combined = `${title} ${snippet}`.toLowerCase()
-    if (d.includes("github.com"))                              return "github"
-    if (d.includes("linkedin.com"))                            return "linkedin profile"
-    if (d.includes("twitter.com") || d.includes("x.com"))     return "tweet"
+    if (d.includes("github.com")) return "github"
+    if (d.includes("linkedin.com")) return "linkedin profile"
+    if (d.includes("twitter.com") || d.includes("x.com")) return "tweet"
     if (combined.includes(".pdf") || /\bpdf\b/.test(combined)) return "pdf"
     if (d.includes("sec.gov") || /\b(10-k|10-q|earnings|financial report)\b/i.test(combined)) return "financial report"
-    if (/\b(research|paper|study|journal|arxiv|academic)\b/i.test(combined))  return "research paper"
+    if (/\b(research|paper|study|journal|arxiv|academic)\b/i.test(combined)) return "research paper"
     if (/\b(news|breaking|headlines|report|article|press)\b/i.test(combined)) return "news"
-    if (/\b(personal|blog|portfolio|about me|resume|cv)\b/i.test(combined))   return "personal site"
+    if (/\b(personal|blog|portfolio|about me|resume|cv)\b/i.test(combined)) return "personal site"
     return "company"
   }
 
@@ -820,7 +983,7 @@ export class WeaviateService {
    * Sync a snapshot's search results into the unified collection
    * as recordType="search_result".
    *
-   * ✅ All chunk texts across all results are collected first, then embedded
+   *   All chunk texts across all results are collected first, then embedded
    *    in ONE batchEmbedContents call (vs N individual Gemini calls before).
    */
   async syncSnapshot(snapshot: RankingSnapshot): Promise<void> {
@@ -829,8 +992,8 @@ export class WeaviateService {
     // Phase 1: chunk all results, collect texts to embed
     interface PendingObj {
       properties: Record<string, unknown>
-      text:       string
-      key:        string
+      text: string
+      key: string
     }
     const pending: PendingObj[] = []
 
@@ -842,25 +1005,25 @@ export class WeaviateService {
         continue
       }
 
-      const chunks   = await this.chunker.chunk(fullText)
+      const chunks = await this.chunker.chunk(fullText)
       const category = this.inferExaCategory(r.domain ?? "", r.title ?? "", r.snippet ?? "")
 
       chunks.forEach((chunk, ci) => {
         pending.push({
           text: chunk,
-          key:  `${r.contentHash}_${ci}`,
+          key: `${r.contentHash}_${ci}`,
           properties: {
-            recordType:  "search_result",
-            url:         r.url    ?? "",
-            title:       r.title  ?? "",
-            snippet:     chunk,
-            domain:      r.domain ?? "",
-            position:    r.position ?? (i + 1),
-            score:       r.score  ?? 0,
-            queryId:     snapshot.queryId,
-            snapshotId:  snapshot.id,
-            userId:      snapshot.userId ?? "",
-            timestamp:   snapshot.timestamp.toISOString(),
+            recordType: "search_result",
+            url: r.url ?? "",
+            title: r.title ?? "",
+            snippet: chunk,
+            domain: r.domain ?? "",
+            position: r.position ?? (i + 1),
+            score: r.score ?? 0,
+            queryId: snapshot.queryId,
+            snapshotId: snapshot.id,
+            userId: snapshot.userId ?? "",
+            timestamp: snapshot.timestamp.toISOString(),
             contentHash: `${r.contentHash ?? ""}_chunk_${ci}`,
             category,
           },
@@ -899,11 +1062,11 @@ export class WeaviateService {
   }
 
 
-/**
-   * Sync multiple query intents in a single batch operation.
-   * Leverages the shared L1/Redis cache for embeddings and
-   * Weaviate's objectsBatcher for database writes.
-   */
+  /**
+     * Sync multiple query intents in a single batch operation.
+     * Leverages the shared L1/Redis cache for embeddings and
+     * Weaviate's objectsBatcher for database writes.
+     */
   async syncQueriesBatch(queries: SimilarQuery[]): Promise<void> {
     if (!queries.length) return
     if (!this.isConnected) await this.initialize()
@@ -920,13 +1083,13 @@ export class WeaviateService {
       class: COLLECTION_NAME,
       properties: {
         recordType: "query_intent",
-        queryId:    query.id,
-        name:       query.name,
-        query:      query.query,
-        category:   query.category,
-        userId:     query.userId,
-        timestamp:  query.createdAt.toISOString(),
-        lastRun:    query.lastRun?.toISOString() ?? null,
+        queryId: query.id,
+        name: query.name,
+        query: query.query,
+        category: query.category,
+        userId: query.userId,
+        timestamp: query.createdAt.toISOString(),
+        lastRun: query.lastRun?.toISOString() ?? null,
       },
       vector: vectors[idx], // Full vectors; Weaviate handles the 8-bit RQ natively
     }))
@@ -951,10 +1114,10 @@ export class WeaviateService {
     await this.syncQueriesBatch([query])
   }
   async semanticSearch(
-    query:     string,
-    userId:    string,
-    limit      = 20,
-    certainty  = 0.7,
+    query: string,
+    userId: string,
+    limit = 20,
+    certainty = 0.7,
     category?: ExaCategory,
     scope?: SemanticSearchScope,
   ): Promise<SearchHit[]> {
@@ -985,17 +1148,17 @@ export class WeaviateService {
     const items: any[] = result.data?.Get?.[COLLECTION_NAME] ?? []
 
     const hits = items.map(it => ({
-      id:               `${it.queryId}_${it.position}`,
-      url:              it.url,
-      title:            it.title,
-      snippet:          it.snippet,
-      domain:           it.domain,
-      position:         it.position,
-      score:            it.score,
-      contentHash:      it.contentHash,
-      timestamp:        new Date(it.timestamp),
-      similarity:       it._additional?.certainty ?? 0,
-      semanticDistance: it._additional?.distance  ?? 0,
+      id: `${it.queryId}_${it.position}`,
+      url: it.url,
+      title: it.title,
+      snippet: it.snippet,
+      domain: it.domain,
+      position: it.position,
+      score: it.score,
+      contentHash: it.contentHash,
+      timestamp: new Date(it.timestamp),
+      similarity: it._additional?.certainty ?? 0,
+      semanticDistance: it._additional?.distance ?? 0,
     }))
 
     // Preserve native Weaviate order and deduplicate before the final limit.
@@ -1009,7 +1172,7 @@ export class WeaviateService {
       operator: "And" as const,
       operands: [
         { path: ["recordType"], operator: "Equal" as const, valueText: "query_intent" },
-        { path: ["queryId"],    operator: "Equal" as const, valueText: queryId },
+        { path: ["queryId"], operator: "Equal" as const, valueText: queryId },
       ],
     }
 
@@ -1034,7 +1197,7 @@ export class WeaviateService {
       operator: "And" as const,
       operands: [
         { path: ["recordType"], operator: "Equal" as const, valueText: "query_intent" },
-        { path: ["queryId"],    operator: "NotEqual" as const, valueText: queryId },
+        { path: ["queryId"], operator: "NotEqual" as const, valueText: queryId },
       ],
     }
 
@@ -1053,13 +1216,13 @@ export class WeaviateService {
     const rows: any[] = similar.data?.Get?.[COLLECTION_NAME] ?? []
 
     return rows.slice(0, limit).map(row => ({
-      id:        row.queryId,
-      name:      row.name,
-      query:     row.query,
-      category:  row.category,
-      userId:    row.userId,
+      id: row.queryId,
+      name: row.name,
+      query: row.query,
+      category: row.category,
+      userId: row.userId,
       createdAt: new Date(row.timestamp),
-      lastRun:   row.lastRun ? new Date(row.lastRun) : undefined,
+      lastRun: row.lastRun ? new Date(row.lastRun) : undefined,
       similarity: row._additional?.certainty ?? 0,
     }))
   }
@@ -1072,9 +1235,9 @@ export class WeaviateService {
     const where = {
       operator: "And" as const,
       operands: [
-        { path: ["recordType"], operator: "Equal" as const,       valueText: "search_result" },
-        { path: ["userId"],     operator: "Equal" as const,       valueText: userId  },
-        { path: ["timestamp"],  operator: "GreaterThan" as const,  valueDate: cutoff  },
+        { path: ["recordType"], operator: "Equal" as const, valueText: "search_result" },
+        { path: ["userId"], operator: "Equal" as const, valueText: userId },
+        { path: ["timestamp"], operator: "GreaterThan" as const, valueDate: cutoff },
       ],
     }
 

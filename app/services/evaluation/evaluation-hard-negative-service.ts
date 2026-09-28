@@ -69,8 +69,7 @@ export interface HardNegativeSnapshotReader {
  * Appwrite-backed snapshot reader for hard-negative analysis.
  */
 class AppwriteHardNegativeSnapshotReader
-  implements HardNegativeSnapshotReader
-{
+  implements HardNegativeSnapshotReader {
   async get(
     id: string,
   ): Promise<RankingSnapshot | null> {
@@ -151,7 +150,7 @@ export class EvaluationHardNegativeService {
       evaluationStageTraceService,
     private readonly snapshots: HardNegativeSnapshotReader =
       new AppwriteHardNegativeSnapshotReader(),
-  ) {}
+  ) { }
 
   /**
    * Runs hard-negative analysis for a frozen evaluation dataset.
@@ -315,7 +314,7 @@ export class EvaluationHardNegativeService {
         if (
           options.evaluationQueryId &&
           result.evaluationQueryId !==
-            options.evaluationQueryId
+          options.evaluationQueryId
         ) {
           continue
         }
@@ -328,7 +327,7 @@ export class EvaluationHardNegativeService {
         if (
           !query ||
           query.sourceQueryId !==
-            result.sourceQueryId
+          result.sourceQueryId
         ) {
           throw new EvaluationError(
             "INVALID_STATE",
@@ -341,37 +340,16 @@ export class EvaluationHardNegativeService {
           judgmentCache.get(query.id)
 
         if (!accepted) {
-          accepted =
-            await this.judgments.getAcceptedJudgmentsForEvaluationQuery(
-              userId,
-              datasetId,
-              query.id,
-            )
+          accepted = await this.judgments.listAcceptedJudgments(datasetId, query.id)
 
-          this.validateJudgments(
-            accepted,
-            datasetId,
-            query.id,
-            query.sourceQueryId,
-          )
+          this.validateJudgments(accepted, datasetId, query.id, query.sourceQueryId)
 
-          judgmentCache.set(
-            query.id,
-            accepted,
-          )
+          judgmentCache.set(query.id, accepted)
 
-          grade0Counts.set(
-            query.id,
-            {
-              sourceQueryId:
-                query.sourceQueryId,
-              count: accepted.filter(
-                (judgment) =>
-                  judgment.relevanceGrade ===
-                  0,
-              ).length,
-            },
-          )
+          grade0Counts.set(query.id, {
+            sourceQueryId: query.sourceQueryId,
+            count: accepted.filter((judgment) => judgment.relevanceGrade === 0).length,
+          })
         }
 
         const snapshot =
@@ -450,11 +428,11 @@ export class EvaluationHardNegativeService {
               return grade === 1 ||
                 grade === 2
                 ? [
-                    {
-                      ...document,
-                      grade,
-                    },
-                  ]
+                  {
+                    ...document,
+                    grade,
+                  },
+                ]
                 : []
             },
           )
@@ -520,7 +498,7 @@ export class EvaluationHardNegativeService {
 
           const raw =
             snapshot.results[
-              document.rank - 1
+            document.rank - 1
             ]
 
           occurrences.push({
@@ -557,18 +535,18 @@ export class EvaluationHardNegativeService {
                 raw?.score,
               )
                 ? [
-                    {
-                      stageId:
-                        "final_snapshot",
-                      stageType:
-                        "final",
-                      provider: null,
-                      score:
-                        raw.score,
-                      scoreType:
-                        "snapshot_score",
-                    },
-                  ]
+                  {
+                    stageId:
+                      "final_snapshot",
+                    stageType:
+                      "final",
+                    provider: null,
+                    score:
+                      raw.score,
+                    scoreType:
+                      "snapshot_score",
+                  },
+                ]
                 : []),
 
               ...stage.scoreEvidence,
@@ -606,8 +584,8 @@ export class EvaluationHardNegativeService {
             warnings: trace
               ? []
               : [
-                  "No unique linked stage trace was available for this occurrence.",
-                ],
+                "No unique linked stage trace was available for this occurrence.",
+              ],
           })
         }
       }
@@ -832,15 +810,15 @@ export class EvaluationHardNegativeService {
     ) {
       if (
         judgment.status !==
-          "accepted" ||
+        "accepted" ||
         judgment.relevanceGrade ===
-          null ||
+        null ||
         judgment.datasetVersionId !==
-          datasetId ||
+        datasetId ||
         judgment.evaluationQueryId !==
-          queryId ||
+        queryId ||
         judgment.sourceQueryId !==
-          sourceQueryId
+        sourceQueryId
       ) {
         throw new EvaluationError(
           "INVALID_STATE",
@@ -856,9 +834,9 @@ export class EvaluationHardNegativeService {
 
       if (
         identity.documentKey !==
-          judgment.documentKey ||
+        judgment.documentKey ||
         identity.canonicalUrl !==
-          judgment.canonicalUrl ||
+        judgment.canonicalUrl ||
         seen.has(
           judgment.documentKey,
         )
@@ -915,13 +893,13 @@ export class EvaluationHardNegativeService {
 
       if (
         trace.datasetVersionId ===
-          datasetId &&
+        datasetId &&
         trace.evaluationQueryId ===
-          evaluationQueryId &&
+        evaluationQueryId &&
         trace.sourceQueryId ===
-          sourceQueryId &&
+        sourceQueryId &&
         trace.snapshotId ===
-          snapshotId
+        snapshotId
       ) {
         compatible.push(trace)
       }

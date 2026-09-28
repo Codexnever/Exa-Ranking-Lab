@@ -11,14 +11,16 @@ import type {
 } from "@/types/evaluation-strategy";
 import type { EvaluationDatasetDetail } from "@/types/evaluation";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+
 export default function StrategyLabPage() {
   const { datasetVersionId } = useParams<{ datasetVersionId: string }>(),
     [detail, setDetail] = useState<EvaluationDatasetDetail>(),
     [strategies, setStrategies] = useState<EvaluationStrategy[]>([]),
     [executions, setExecutions] = useState<StrategyExecution[]>([]),
     [benchmark, setBenchmark] = useState<StrategyBenchmark>(),
-    [error, setError] = useState(""),
+    [loadError, setLoadError] = useState(""),   // renamed — only set by refresh()
     [loading, setLoading] = useState(true);
+
   const refresh = useCallback(async () => {
     const [d, s, e] = await Promise.all([
       evaluationApi.detail(datasetVersionId),
@@ -29,18 +31,21 @@ export default function StrategyLabPage() {
     setStrategies(s.strategies);
     setExecutions(e.executions);
   }, [datasetVersionId]);
+
   useEffect(() => {
     refresh()
-      .catch(e => setError(e.message))
+      .catch(e => setLoadError(e.message))
       .finally(() => setLoading(false));
   }, [refresh]);
-  if (error)
+
+  if (loadError)
     return (
       <Alert variant="destructive">
-        <AlertDescription>{error}</AlertDescription>
+        <AlertDescription>{loadError}</AlertDescription>
       </Alert>
     );
   if (!detail) return <p>{loading ? "Loading Strategy Lab…" : "Dataset unavailable"}</p>;
+
   return (
     <div className="space-y-4">
       <Link href={`/evaluation/${datasetVersionId}`}>← Evaluation workspace</Link>
@@ -53,11 +58,8 @@ export default function StrategyLabPage() {
         onCreate={async input => {
           setLoading(true);
           try {
-            setError("");
             await evaluationApi.createStrategy(input);
             await refresh();
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Strategy creation failed");
           } finally {
             setLoading(false);
           }
@@ -65,12 +67,8 @@ export default function StrategyLabPage() {
         onCreateExecution={async input => {
           setLoading(true);
           try {
-            setError("");
             await evaluationApi.createStrategyExecution(datasetVersionId, input);
             await refresh();
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Strategy execution creation failed");
-            throw e;
           } finally {
             setLoading(false);
           }
@@ -78,10 +76,7 @@ export default function StrategyLabPage() {
         onBenchmark={async input => {
           setLoading(true);
           try {
-            setError("");
             setBenchmark(await evaluationApi.runStrategyBenchmark(datasetVersionId, input));
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Strategy benchmark failed");
           } finally {
             setLoading(false);
           }

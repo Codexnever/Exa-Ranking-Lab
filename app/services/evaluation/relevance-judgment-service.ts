@@ -493,6 +493,27 @@ export class RelevanceJudgmentService {
   }
 
   /**
+ * Returns accepted judgments with an authoritative relevance grade, without
+ * re-validating dataset/query ownership.
+ *
+ * For callers that have already established a validated dataset and query
+ * context (e.g. via getDatasetDetail) and would otherwise pay for a
+ * redundant getDataset + getQuery round trip on every call. Callers without
+ * already-validated ownership should use getAcceptedJudgmentsForEvaluationQuery
+ * instead.
+ */
+async listAcceptedJudgments(
+  datasetId: string,
+  evaluationQueryId: string,
+): Promise<RelevanceJudgment[]> {
+  const judgments = await this.repository.listJudgments(datasetId, evaluationQueryId)
+
+  return judgments.filter(
+    (judgment) => judgment.status === "accepted" && judgment.relevanceGrade !== null,
+  )
+}
+
+  /**
    * Applies one direct-label proposal to the canonical judgment identified by
    * dataset version, evaluation query, and canonical document identity.
    */

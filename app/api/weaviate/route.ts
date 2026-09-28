@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
     })
   } catch (err) {
     console.error("[Weaviate] POST failed:", err)
-    // ✅No stack trace or internal message exposed to client
+    // No stack trace or internal message exposed to client
     return NextResponse.json(
       { success: false, error: "Failed to retrieve analytics" },
       { status: 500 }

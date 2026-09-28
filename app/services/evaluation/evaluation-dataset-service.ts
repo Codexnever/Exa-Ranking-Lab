@@ -930,137 +930,77 @@ export class AppwriteEvaluationRepository
    * Creates a judgment and stores its evidence payload separately.
    */
   async createJudgment(
-    judgment: Omit<RelevanceJudgment, "id">,
-  ): Promise<RelevanceJudgment> {
-    const id = ID.unique()
+  judgment: Omit<RelevanceJudgment, "id">,
+): Promise<RelevanceJudgment> {
+  const id = ID.unique()
+
+  try {
+    const evidence = await this.writeEvidence(judgment, id)
+
+    const document = await databases.createDocument(
+      DATABASE_ID,
+      COLLECTIONS.RELEVANCE_JUDGMENTS,
+      id,
+      this.judgmentPayload(judgment, evidence),
+    )
+
+    return transformRelevanceJudgmentDocument({
+      ...document,
+      assessmentsJson: JSON.stringify(judgment.assessments),
+      sourceFeedbackIdsJson: JSON.stringify(judgment.sourceFeedbackIds),
+      sourceSnapshotIdsJson: JSON.stringify(judgment.sourceSnapshotIds),
+      observedRawUrlsJson: JSON.stringify(judgment.observedRawUrls),
+      observedContentHashesJson: JSON.stringify(judgment.observedContentHashes),
+    })
+  } catch (error) {
+    try {
+      await databases.deleteDocument(DATABASE_ID, COLLECTIONS.RELEVANCE_JUDGMENTS, id)
+    } catch {}
 
     try {
-      const evidence =
-        await this.writeEvidence(
-          judgment,
-          id,
-        )
+      await this.deleteEvidenceChunks(id, judgment.datasetVersionId)
+    } catch {}
 
-      const document =
-        await databases.createDocument(
-          DATABASE_ID,
-          COLLECTIONS.RELEVANCE_JUDGMENTS,
-          id,
-          this.judgmentPayload(
-            judgment,
-            evidence,
-          ),
-        )
-
-      const evidenceMap = await this.loadEvidenceBatch([
-  { judgmentId: id, datasetVersionId: judgment.datasetVersionId, revision: evidence.revision },
-])
-const payload = evidenceMap.get(id)
-if (!payload) throw new TypeError(`Missing evidence for judgment ${id}`)
-
-      return transformRelevanceJudgmentDocument(
-        {
-          ...document,
-          assessmentsJson:
-            JSON.stringify(
-              payload.assessments,
-            ),
-          sourceFeedbackIdsJson:
-            JSON.stringify(
-              payload.sourceFeedbackIds,
-            ),
-          sourceSnapshotIdsJson:
-            JSON.stringify(
-              payload.sourceSnapshotIds,
-            ),
-          observedRawUrlsJson:
-            JSON.stringify(
-              payload.observedRawUrls,
-            ),
-          observedContentHashesJson:
-            JSON.stringify(
-              payload.observedContentHashes,
-            ),
-        },
-      )
-    } catch (error) {
-      try {
-        await databases.deleteDocument(
-          DATABASE_ID,
-          COLLECTIONS.RELEVANCE_JUDGMENTS,
-          id,
-        )
-      } catch {}
-
-      storageError(
-        error,
-        "create relevance judgment",
-      )
-    }
+    storageError(error, "create relevance judgment")
   }
+}
 
   /**
    * Updates a judgment after writing a new immutable evidence revision.
    */
   async updateJudgment(
-    judgment: RelevanceJudgment,
-  ): Promise<RelevanceJudgment> {
-    try {
-      const evidence =
-        await this.writeEvidence(
-          judgment,
-          judgment.id,
-        )
+  judgment: RelevanceJudgment,
+): Promise<RelevanceJudgment> {
+  let evidence: { revision: string; payloadHash: string; chunkCount: number } | undefined
 
-      const document =
-        await databases.updateDocument(
-          DATABASE_ID,
-          COLLECTIONS.RELEVANCE_JUDGMENTS,
-          judgment.id,
-          this.judgmentPayload(
-            judgment,
-            evidence,
-          ),
-        )
+  try {
+    evidence = await this.writeEvidence(judgment, judgment.id)
 
-      const evidenceMap = await this.loadEvidenceBatch([
-  { judgmentId: judgment.id, datasetVersionId: judgment.datasetVersionId, revision: evidence.revision },
-])
-const payload = evidenceMap.get(judgment.id)
-if (!payload) throw new TypeError(`Missing evidence for judgment ${judgment.id}`)
+    const document = await databases.updateDocument(
+      DATABASE_ID,
+      COLLECTIONS.RELEVANCE_JUDGMENTS,
+      judgment.id,
+      this.judgmentPayload(judgment, evidence),
+    )
 
-      return transformRelevanceJudgmentDocument(
-        {
-          ...document,
-          assessmentsJson:
-            JSON.stringify(
-              payload.assessments,
-            ),
-          sourceFeedbackIdsJson:
-            JSON.stringify(
-              payload.sourceFeedbackIds,
-            ),
-          sourceSnapshotIdsJson:
-            JSON.stringify(
-              payload.sourceSnapshotIds,
-            ),
-          observedRawUrlsJson:
-            JSON.stringify(
-              payload.observedRawUrls,
-            ),
-          observedContentHashesJson:
-            JSON.stringify(
-              payload.observedContentHashes,
-            ),
-        },
-      )
-    } catch (error) {
-      storageError(
-        error,
-        "update relevance judgment",
-      )
+    return transformRelevanceJudgmentDocument({
+      ...document,
+      assessmentsJson: JSON.stringify(judgment.assessments),
+      sourceFeedbackIdsJson: JSON.stringify(judgment.sourceFeedbackIds),
+      sourceSnapshotIdsJson: JSON.stringify(judgment.sourceSnapshotIds),
+      observedRawUrlsJson: JSON.stringify(judgment.observedRawUrls),
+      observedContentHashesJson: JSON.stringify(judgment.observedContentHashes),
+    })
+  } catch (error) {
+    if (evidence) {
+      try {
+        await this.deleteEvidenceChunks(judgment.id, judgment.datasetVersionId, evidence.revision)
+      } catch {}
     }
+
+    storageError(error, "update relevance judgment")
   }
+}
 
   /**
    * Lists judgments using paginated Appwrite queries and rehydrates their
@@ -1125,7 +1065,7 @@ private async loadEvidenceBatch(
   if (entries.length === 0) return new Map()
 
   const judgmentIds = entries.map((e) => e.judgmentId)
-  const datasetVersionId = entries[0].datasetVersionId
+  const datasetVersionIds = [...new Set(entries.map((e) => e.datasetVersionId))]
 
   const rows: Record<string, unknown>[] = []
   let offset = 0
@@ -1136,7 +1076,7 @@ private async loadEvidenceBatch(
       COLLECTIONS.RELEVANCE_JUDGMENT_PAYLOADS,
       [
         Query.equal("judgmentId", judgmentIds),
-        Query.equal("datasetVersionId", datasetVersionId),
+        Query.equal("datasetVersionId", datasetVersionIds),
         Query.orderAsc("chunkIndex"),
         Query.limit(500),
         Query.offset(offset),
@@ -1183,69 +1123,89 @@ private async loadEvidenceBatch(
   return output
 }
 
+/**
+ * Deletes evidence chunk documents for a judgment. Used to clean up chunks
+ * that were already written when a subsequent step (the judgment header
+ * write) fails, so they don't linger as orphaned rows. When revision is
+ * given, only chunks from that specific revision are removed — so cleaning
+ * up a failed update never touches a still-valid prior revision.
+ */
+private async deleteEvidenceChunks(
+  judgmentId: string,
+  datasetVersionId: string,
+  revision?: string,
+): Promise<void> {
+  let offset = 0
+  while (true) {
+    const filters = [
+      Query.equal("judgmentId", judgmentId),
+      Query.equal("datasetVersionId", datasetVersionId),
+      Query.limit(500),
+      Query.offset(offset),
+    ]
+    if (revision) filters.push(Query.equal("evidenceRevision", revision))
+
+    const result = await databases.listDocuments(
+      DATABASE_ID,
+      COLLECTIONS.RELEVANCE_JUDGMENT_PAYLOADS,
+      filters,
+    )
+    if (result.documents.length === 0) break
+
+    await Promise.all(
+      result.documents.map((doc) =>
+        databases.deleteDocument(DATABASE_ID, COLLECTIONS.RELEVANCE_JUDGMENT_PAYLOADS, doc.$id),
+      ),
+    )
+
+    offset += result.documents.length
+    if (result.documents.length < 500) break
+  }
+}
+
   /**
    * Stores large judgment evidence as chunked revisioned payload documents.
    */
   private async writeEvidence(
-    judgment:
-      | Omit<RelevanceJudgment, "id">
-      | RelevanceJudgment,
-    id: string,
-  ) {
-    const revision =
-      `${judgment.updatedAt.toISOString()}-${judgment.updatedByUserId}`.slice(
-        0,
-        64,
-      )
+  judgment: Omit<RelevanceJudgment, "id"> | RelevanceJudgment,
+  id: string,
+) {
+  const revision = `${judgment.updatedAt.toISOString()}-${judgment.updatedByUserId}`.slice(0, 64)
 
-    const raw = JSON.stringify({
-      assessments:
-        judgment.assessments,
-      sourceFeedbackIds:
-        judgment.sourceFeedbackIds,
-      sourceSnapshotIds:
-        judgment.sourceSnapshotIds,
-      observedRawUrls:
-        judgment.observedRawUrls,
-      observedContentHashes:
-        judgment.observedContentHashes,
-    })
+  const raw = JSON.stringify({
+    assessments: judgment.assessments,
+    sourceFeedbackIds: judgment.sourceFeedbackIds,
+    sourceSnapshotIds: judgment.sourceSnapshotIds,
+    observedRawUrls: judgment.observedRawUrls,
+    observedContentHashes: judgment.observedContentHashes,
+  })
 
-    const chunks = splitPayload(raw)
-    const payloadHash = sha256(raw)
+  const chunks = splitPayload(raw)
+  const payloadHash = sha256(raw)
 
-    for (
-      let index = 0;
-      index < chunks.length;
-      index++
-    ) {
-      await databases.createDocument(
+  await Promise.all(
+    chunks.map((chunk, index) =>
+      databases.createDocument(
         DATABASE_ID,
         COLLECTIONS.RELEVANCE_JUDGMENT_PAYLOADS,
         ID.unique(),
         {
           judgmentId: id,
-          datasetVersionId:
-            judgment.datasetVersionId,
+          datasetVersionId: judgment.datasetVersionId,
           evidenceRevision: revision,
           chunkIndex: index,
           chunkCount: chunks.length,
-          payloadChunk: chunks[index],
+          payloadChunk: chunk,
           payloadHash,
-          createdAt:
-            judgment.updatedAt.toISOString(),
-          createdByUserId:
-            judgment.updatedByUserId,
+          createdAt: judgment.updatedAt.toISOString(),
+          createdByUserId: judgment.updatedByUserId,
         },
-      )
-    }
+      ),
+    ),
+  )
 
-    return {
-      revision,
-      payloadHash,
-      chunkCount: chunks.length,
-    }
-  }
+  return { revision, payloadHash, chunkCount: chunks.length }
+}
 
   /**
    * Builds the persisted judgment header that references an evidence revision.

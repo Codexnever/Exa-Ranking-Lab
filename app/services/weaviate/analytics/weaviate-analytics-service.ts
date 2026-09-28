@@ -12,6 +12,8 @@ import type {
   ContentAnomaly,
   SemanticInsights,
   EnhancedMetrics,
+  StabilityTrendPoint,
+  EvolutionPeriod,
 } from "@/types/type"
 import { VectorUtils } from "@/utils/vector-utils"
 
@@ -55,9 +57,9 @@ const ANOMALY_THRESHOLDS = { low: 1.5, medium: 2.5, high: 3.5 } as const
 
 export interface WeaviateAnalyticsData extends EnhancedAnalyticsData {
   semanticInsights: SemanticInsights
-  enhancedMetrics:  EnhancedMetrics
+  enhancedMetrics: EnhancedMetrics
   isWeaviateSource: boolean
-  nextCursor?:      string | null
+  nextCursor?: string | null
 }
 
 // ─── Module-level utilities ───────────────────────────────────────────────────
@@ -100,9 +102,9 @@ function searchResultWhere(userId: string, cutoff: string) {
   return {
     operator: "And" as const,
     operands: [
-      { path: ["recordType"], operator: "Equal" as const,       valueText: "search_result" },
-      { path: ["userId"],     operator: "Equal" as const,       valueText: userId          },
-      { path: ["timestamp"],  operator: "GreaterThan" as const, valueDate: cutoff          },
+      { path: ["recordType"], operator: "Equal" as const, valueText: "search_result" },
+      { path: ["userId"], operator: "Equal" as const, valueText: userId },
+      { path: ["timestamp"], operator: "GreaterThan" as const, valueDate: cutoff },
     ],
   }
 }
@@ -128,9 +130,9 @@ export class WeaviateAnalyticsService extends AnalyticsService {
   // ── Public API ─────────────────────────────────────────────────────────────
 
   async getAnalytics(
-    userId:      string,
+    userId: string,
     timeRangeMs: number,
-    queries:     QueryConfig[] = [],
+    queries: QueryConfig[] = [],
   ): Promise<WeaviateAnalyticsData> {
     try {
       const { snapshots, nextCursor = null } =
@@ -141,10 +143,10 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         return this.getEmptyWeaviateAnalytics()
       }
 
-      const timeRange            = getTimeRangeString(timeRangeMs)
-      const unified              = analyticsCalculations(queries, snapshots, timeRange)
-      const successRateByHour    = fixHourlyStats(unified.successRateByHour)
-      const performanceData      = fixHourlyStats(unified.performanceData)
+      const timeRange = getTimeRangeString(timeRangeMs)
+      const unified = analyticsCalculations(queries, snapshots, timeRange)
+      const successRateByHour = fixHourlyStats(unified.successRateByHour)
+      const performanceData = fixHourlyStats(unified.performanceData)
       const topPerformingQueries = fixTopPerformingQueries(unified.topPerformingQueries)
 
       // FIX: Promise.allSettled instead of Promise.all so that one Weaviate
@@ -158,53 +160,57 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       const rawAnomalies: ContentAnomaly[] =
         anomalyResult.status === "fulfilled" ? anomalyResult.value : []
       const rawClusters: any[] =
-        clusterResult.status  === "fulfilled" ? clusterResult.value  : []
+        clusterResult.status === "fulfilled" ? clusterResult.value : []
       const rawEvolution: SemanticInsights["contentEvolution"] =
         evolutionResult.status === "fulfilled"
           ? evolutionResult.value
           : this.emptyContentEvolution()
 
-      if (anomalyResult.status  === "rejected")
+      if (anomalyResult.status === "rejected")
         console.error("[WeaviateAnalyticsService] detectContentAnomalies failed:", anomalyResult.reason)
-      if (clusterResult.status  === "rejected")
+      if (clusterResult.status === "rejected")
         console.error("[WeaviateAnalyticsService] analyzeSemanticClusters failed:", clusterResult.reason)
       if (evolutionResult.status === "rejected")
         console.error("[WeaviateAnalyticsService] analyzeContentEvolution failed:", evolutionResult.reason)
 
+      const evolutionWithAnomalies: SemanticInsights["contentEvolution"] = {
+        ...rawEvolution,
+        periods: this.attachAnomalyCounts(rawEvolution.periods, rawAnomalies),
+      }
       const semanticInsights: SemanticInsights = {
         contentAnomalies: rawAnomalies.map(a => ({
-          type:         a.type         || "Content Shift",
-          queryId:      a.queryId      || "",
-          url:          a.url          || "",
-          title:        a.title        || "Untitled Document",
-          description:  a.description  || "",
-          anomalyScore: a.anomalyScore  || 0,
-          timestamp:    a.timestamp    || new Date().toISOString(),
+          type: a.type || "Content Shift",
+          queryId: a.queryId || "",
+          url: a.url || "",
+          title: a.title || "Untitled Document",
+          description: a.description || "",
+          anomalyScore: a.anomalyScore || 0,
+          timestamp: a.timestamp || new Date().toISOString(),
         })) as any,
 
         semanticClusters: rawClusters.map(c => ({
-          id:             c.id,
-          queries:        c.queryIds   || [],
-          centroid:       c.centroid   || [],
+          id: c.id,
+          queries: c.queryIds || [],
+          centroid: c.centroid || [],
           coherenceScore: normalisedCoherence(c.coherence ?? 0),
         })) as any,
 
-        contentEvolution: this.buildContentEvolution(rawEvolution, rawClusters),
+        contentEvolution: this.buildContentEvolution(evolutionWithAnomalies, rawClusters),
 
         weaviateMetrics: {
-          totalVectors:  snapshots.reduce((acc, s) => acc + (s.results?.length || 0), 0),
+          totalVectors: snapshots.reduce((acc, s) => acc + (s.results?.length || 0), 0),
           avgSimilarity: rawClusters.length > 0
             ? rawClusters.reduce((acc, c) => acc + normalisedCoherence(c.coherence ?? 0), 0) / rawClusters.length
             : 0,
-          clusterCount:  rawClusters.length,
-          isConnected:   true,
-          cacheStats:    this.weaviate.getCacheStats(),
+          clusterCount: rawClusters.length,
+          isConnected: true,
+          cacheStats: this.weaviate.getCacheStats(),
         },
 
         trendAnalysis: {
-          growingTopics:    this.extractDominantThemes(rawClusters).slice(0, 2),
+          growingTopics: this.extractDominantThemes(rawClusters).slice(0, 2),
           // FIX: computed from real data instead of hardcoded []
-          decliningTopics:  this.extractDecliningTopics(rawClusters),
+          decliningTopics: this.extractDecliningTopics(rawClusters),
           emergingPatterns: this.extractEmergingPatterns(rawClusters, snapshots),
         },
       }
@@ -223,15 +229,15 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         topPerformingQueries,
         semanticInsights,
         enhancedMetrics,
-        isWeaviateSource:    true,
+        isWeaviateSource: true,
         nextCursor,
-        dataSourceType:      "weaviate",
-        calculatedAt:        new Date().toISOString(),
-        rankingStability:    numericSemanticStability,
-        volatilityIndex:     this.calculateVolatilityFromClusters(rawClusters),
-        domainDiversity:     enhancedMetrics.diversityIndex,
+        dataSourceType: "weaviate",
+        calculatedAt: new Date().toISOString(),
+        rankingStability: numericSemanticStability,
+        volatilityIndex: this.calculateVolatilityFromClusters(rawClusters),
+        domainDiversity: enhancedMetrics.diversityIndex,
         newContentDiscovery: rawEvolution?.discoveryRate ?? 0,
-        isAnomaly:           rawAnomalies.length > 0,
+        isAnomaly: rawAnomalies.length > 0,
       }
     } catch (err) {
       console.error("[WeaviateAnalyticsService] getAnalytics failed:", err)
@@ -242,15 +248,15 @@ export class WeaviateAnalyticsService extends AnalyticsService {
   // ── Snapshot export ────────────────────────────────────────────────────────
 
   private async exportSnapshotsFromWeaviate(
-    userId:      string,
+    userId: string,
     timeRangeMs: number,
-    limit        = 300,
+    limit = 300,
   ): Promise<{ snapshots: RankingSnapshot[]; nextCursor: string | null }> {
     try {
       await this.weaviate.initialize()
 
       const cutoff = new Date(Date.now() - timeRangeMs).toISOString()
-      const where  = searchResultWhere(userId, cutoff)
+      const where = searchResultWhere(userId, cutoff)
 
       const response = await this.weaviate.client.graphql
         .get()
@@ -270,8 +276,8 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       // Group by snapshotId (or queryId+day as fallback)
       const groups = new Map<string, any[]>()
       for (const item of items) {
-        const day    = new Date(item.timestamp).toISOString().split("T")[0]
-        const key    = item.snapshotId ?? `${item.queryId ?? "unknown"}_${day}`
+        const day = new Date(item.timestamp).toISOString().split("T")[0]
+        const key = item.snapshotId ?? `${item.queryId ?? "unknown"}_${day}`
         const bucket = groups.get(key) ?? []
         bucket.push(item)
         groups.set(key, bucket)
@@ -285,31 +291,31 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         // Sort by position ascending for consistent result ordering
         group.sort((a, b) => (Number(a.position) || 1e9) - (Number(b.position) || 1e9))
 
-        const head    = group[0]
+        const head = group[0]
         const results = group.map((item, i) => ({
-          id:          `${item.queryId ?? "q"}_${i + 1}`,
-          url:         item.url      ?? "",
-          title:       item.title    ?? "",
-          snippet:     item.snippet  ?? "",
-          position:    Number(item.position) || i + 1,
-          domain:      item.domain   ?? "",
+          id: `${item.queryId ?? "q"}_${i + 1}`,
+          url: item.url ?? "",
+          title: item.title ?? "",
+          snippet: item.snippet ?? "",
+          position: Number(item.position) || i + 1,
+          domain: item.domain ?? "",
           contentType: "article" as const,
-          score:       typeof item.score === "number" ? item.score : 0,
-          timestamp:   new Date(item.timestamp),
+          score: typeof item.score === "number" ? item.score : 0,
+          timestamp: new Date(item.timestamp),
           contentHash: item.contentHash ?? "",
-          vector:      item._additional?.vector ?? undefined,
+          vector: item._additional?.vector ?? undefined,
         }))
 
         snapshots.push({
-          id:       head.snapshotId ?? key,
-          queryId:  head.queryId    ?? "unknown",
-          userId:   head.userId     ?? userId,
+          id: head.snapshotId ?? key,
+          queryId: head.queryId ?? "unknown",
+          userId: head.userId ?? userId,
           results,
           metadata: {
-            totalResults:     results.length,
-            responseTime:     0,
-            executedAt:       new Date().toISOString(),
-            source:           "snapshots_api",
+            totalResults: results.length,
+            responseTime: 0,
+            executedAt: new Date().toISOString(),
+            source: "snapshots_api",
             isVectorEnhanced: true,
           },
           timestamp: new Date(head.timestamp),
@@ -320,7 +326,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       snapshots.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
 
       // Safe cursor: only use after-cursor when no complex operators are present
-      const lastId     = items[items.length - 1]?._additional?.id ?? null
+      const lastId = items[items.length - 1]?._additional?.id ?? null
       const nextCursor = canUseAfterCursor(where) ? lastId : null
 
       return { snapshots, nextCursor }
@@ -348,16 +354,16 @@ export class WeaviateAnalyticsService extends AnalyticsService {
    * Exceeding offset + limit causes a hard error in production-scale corpora.
    */
   private async analyzeSemanticClusters(
-    userId:      string,
+    userId: string,
     timeRangeMs: number,
   ): Promise<any[]> {
     try {
       await this.weaviate.initialize()
 
-      const cutoff    = new Date(Date.now() - timeRangeMs).toISOString()
+      const cutoff = new Date(Date.now() - timeRangeMs).toISOString()
       const batchSize = 150
       const allItems: any[] = []
-      let   offset    = 0
+      let offset = 0
 
       const where = searchResultWhere(userId, cutoff)
 
@@ -392,7 +398,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       // Group by queryId
       const queryGroups = new Map<string, any[]>()
       for (const item of allItems) {
-        const qid    = item.queryId ?? "unknown"
+        const qid = item.queryId ?? "unknown"
         const bucket = queryGroups.get(qid) ?? []
         bucket.push(item)
         queryGroups.set(qid, bucket)
@@ -410,27 +416,27 @@ export class WeaviateAnalyticsService extends AnalyticsService {
 
           if (vectors.length < 2) continue
 
-          const centroid  = VectorUtils.calculateCentroid(vectors)
+          const centroid = VectorUtils.calculateCentroid(vectors)
           const coherence = this.averageCosineToCentroid(groupItems, centroid)
 
           clusters.push({
-            id:       qid,
+            id: qid,
             queryIds: [qid],
-            items:    groupItems.map((item: any) => ({
-              id:         `${qid}_${item.url}`,
-              queryId:    qid,
-              content:    `${item.title ?? ""} ${item.snippet ?? ""}`.trim(),
-              url:        item.url,
+            items: groupItems.map((item: any) => ({
+              id: `${qid}_${item.url}`,
+              queryId: qid,
+              content: `${item.title ?? ""} ${item.snippet ?? ""}`.trim(),
+              url: item.url,
               similarity: 1.0,
-              vector:     item._additional?.vector,
+              vector: item._additional?.vector,
             })),
             centroid,
             coherence,
             theme: this.generateClusterTheme(groupItems),
-            size:  groupItems.length,
+            size: groupItems.length,
             // Track first/last seen timestamps for emerging vs declining detection
             firstSeen: groupItems[0]?.timestamp ?? null,
-            lastSeen:  groupItems[groupItems.length - 1]?.timestamp ?? null,
+            lastSeen: groupItems[groupItems.length - 1]?.timestamp ?? null,
           })
         } catch (clusterErr) {
           console.warn(`[WeaviateAnalyticsService] Cluster failed for ${qid}:`, clusterErr)
@@ -439,7 +445,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
 
       return clusters.sort((a, b) => b.coherence - a.coherence)
     } catch (err) {
-      const msg     = err instanceof Error ? err.message : String(err)
+      const msg = err instanceof Error ? err.message : String(err)
       const isSocket = /fetch failed|other side closed|UND_ERR_SOCKET/i.test(msg)
       console.error(
         isSocket
@@ -459,40 +465,109 @@ export class WeaviateAnalyticsService extends AnalyticsService {
    * rather than the raw unique-URL-to-snapshot ratio.
    */
   private async analyzeContentEvolution(
-    userId:      string,
+    userId: string,
     timeRangeMs: number,
-    snapshots:   RankingSnapshot[],
+    snapshots: RankingSnapshot[],
   ): Promise<SemanticInsights["contentEvolution"]> {
     if (!snapshots.length) return this.emptyContentEvolution()
 
-    // Sort oldest-first so we can build a rolling seen-set
     const ordered = [...snapshots].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime())
 
-    const seenUrls    = new Set<string>()
-    let   novelTotal  = 0
-    let   resultTotal = 0
+    const PERIOD_COUNT = 8
+    const windowStart = ordered[0].timestamp.getTime()
+    const windowEnd = ordered[ordered.length - 1].timestamp.getTime()
+    const span = Math.max(1, windowEnd - windowStart)
+    const periodMs = span / PERIOD_COUNT
+
+    const buckets: Array<{
+      novel: number
+      total: number
+      start: number
+      end: number
+      themeCounts: Map<string, number>
+    }> = Array.from({ length: PERIOD_COUNT }, (_, i) => ({
+      novel: 0,
+      total: 0,
+      start: windowStart + periodMs * i,
+      end: windowStart + periodMs * (i + 1),
+      themeCounts: new Map(),
+    }))
+
+    const seenUrls = new Set<string>()
+    let novelTotal = 0
+    let resultTotal = 0
 
     for (const snapshot of ordered) {
-      const urls = (snapshot.results ?? []).map(r => r.url).filter(Boolean)
+      const results = snapshot.results ?? []
+      const urls = results.map(r => r.url).filter(Boolean)
       if (!urls.length) continue
 
       const novelInSnapshot = urls.filter(u => !seenUrls.has(u)).length
-      novelTotal  += novelInSnapshot
+      novelTotal += novelInSnapshot
       resultTotal += urls.length
       urls.forEach(u => seenUrls.add(u))
+
+      const offset = snapshot.timestamp.getTime() - windowStart
+      const index = Math.min(PERIOD_COUNT - 1, Math.floor(offset / periodMs))
+      const bucket = buckets[index]
+      bucket.novel += novelInSnapshot
+      bucket.total += urls.length
+
+      // NOTE: anomalyCount is not available here — detectContentAnomalies is a
+      // separate call this function doesn't receive results from. Defaulted to
+      // 0 below; wiring real per-period counts would mean passing rawAnomalies
+      // into this function and matching each anomaly's timestamp to a bucket.
+      for (const result of results) {
+        const text = `${result.title ?? ""} ${result.snippet ?? ""}`
+        for (const word of text.toLowerCase().split(/\W+/)) {
+          if (word.length >= THEME_MIN_WORD_LEN && !STOPWORDS.has(word)) {
+            bucket.themeCounts.set(word, (bucket.themeCounts.get(word) ?? 0) + 1)
+          }
+        }
+      }
     }
 
-    // discoveryRate ∈ [0, 1]: fraction of all result-slots that were novel
-    const discoveryRate   = resultTotal > 0 ? novelTotal / resultTotal : 0
-    const contentTurnover = discoveryRate   // same signal, kept for API compat.
+    const discoveryRate = resultTotal > 0 ? novelTotal / resultTotal : 0
+    const contentTurnover = discoveryRate
+
+    const activeBuckets = buckets
+      .map((bucket, index) => ({ bucket, index }))
+      .filter(({ bucket }) => bucket.total > 0)
+
+    const periods: EvolutionPeriod[] = activeBuckets.map(({ bucket, index }) => ({
+      period: `p${index + 1}`,
+      startDate: new Date(bucket.start).toISOString(),
+      endDate: new Date(bucket.end).toISOString(),
+      anomalyCount: 0,
+      themes: [...bucket.themeCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([theme, count]) => ({ theme, count })),
+      stability: 1 - bucket.novel / bucket.total,
+    }))
+
+    const stabilityTrend: StabilityTrendPoint[] = periods.map(p => ({
+      period: p.period,
+      stability: p.stability,
+    }))
+
+    const volatility = (() => {
+      if (periods.length < 2) return 0
+      const values = periods.map(p => p.stability)
+      const mean = values.reduce((s, v) => s + v, 0) / values.length
+      const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length
+      return Math.round(Math.sqrt(variance) * 100) / 100
+    })()
+
+    const trendDirection = this.determineEvolutionTrend({ periods })
 
     return {
-      periods:         [],
-      overallTrend:    "stable",
-      volatility:      0,
-      trendDirection:  this.determineEvolutionTrend({ periods: [] }),
+      periods,
+      overallTrend: trendDirection,
+      volatility,
+      trendDirection,
       discoveryRate,
-      stabilityTrend:  [],
+      stabilityTrend,
       contentTurnover,
     }
   }
@@ -503,7 +578,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
   private averageCosineToCentroid(items: any[], centroid: number[]): number {
     if (!centroid?.length) return 0.5
 
-    let sum   = 0
+    let sum = 0
     let count = 0
 
     for (const item of items) {
@@ -522,12 +597,12 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     _clusters: any[],
   ): SemanticInsights["contentEvolution"] {
     return {
-      periods:         evolution?.periods         ?? [],
-      overallTrend:    evolution?.overallTrend    ?? "stable",
-      volatility:      evolution?.volatility      ?? 0,
-      trendDirection:  this.determineEvolutionTrend(evolution),
-      discoveryRate:   evolution?.discoveryRate   ?? 0,
-      stabilityTrend:  evolution?.stabilityTrend  ?? [],
+      periods: evolution?.periods ?? [],
+      overallTrend: evolution?.overallTrend ?? "stable",
+      volatility: evolution?.volatility ?? 0,
+      trendDirection: this.determineEvolutionTrend(evolution),
+      discoveryRate: evolution?.discoveryRate ?? 0,
+      stabilityTrend: evolution?.stabilityTrend ?? [],
       contentTurnover: evolution?.contentTurnover ?? 0,
     }
   }
@@ -537,11 +612,50 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     if (!Array.isArray(periods) || periods.length < 2) return "stable"
 
     const recent = periods.slice(-3).map((p: any) => p.stability ?? 0)
-    const slope  = this.linearSlope(recent)
+    const slope = this.linearSlope(recent)
 
-    if (slope > 0.1)  return "improving"
+    if (slope > 0.1) return "improving"
     if (slope < -0.1) return "declining"
     return "stable"
+  }
+
+  /**
+ * Matches each content anomaly's timestamp into the period whose
+ * [startDate, endDate) range contains it, and returns periods with real
+ * anomalyCount values. analyzeContentEvolution can't compute this itself —
+ * it runs in parallel with detectContentAnomalies via Promise.allSettled
+ * and has no access to anomaly data at that point.
+ */
+  private attachAnomalyCounts(
+    periods: EvolutionPeriod[],
+    anomalies: ContentAnomaly[],
+  ): EvolutionPeriod[] {
+    if (!periods.length || !anomalies.length) return periods
+
+    const counts = new Array(periods.length).fill(0)
+
+    for (const anomaly of anomalies) {
+      const t = new Date(anomaly.timestamp).getTime()
+      if (Number.isNaN(t)) continue
+
+      const index = periods.findIndex(period => {
+        const start = new Date(period.startDate).getTime()
+        const end = new Date(period.endDate).getTime()
+        return t >= start && t < end
+      })
+
+      if (index !== -1) {
+        counts[index]++
+      } else {
+        // Anomalies at or past the final period's end boundary still belong
+        // to that last period — bucket ranges are half-open [start, end)
+        // except the very last one, which is inclusive of its end.
+        const lastEnd = new Date(periods[periods.length - 1].endDate).getTime()
+        if (t >= lastEnd) counts[periods.length - 1]++
+      }
+    }
+
+    return periods.map((period, index) => ({ ...period, anomalyCount: counts[index] }))
   }
 
   /** Standard OLS slope for n points. */
@@ -549,10 +663,10 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     const n = vals.length
     if (n < 2) return 0
 
-    const sumX  = vals.reduce((s, _, i) => s + i,     0)
-    const sumY  = vals.reduce((s, y) => s + y,         0)
-    const sumXY = vals.reduce((s, y, i) => s + i * y,  0)
-    const sumX2 = vals.reduce((s, _, i) => s + i * i,  0)
+    const sumX = vals.reduce((s, _, i) => s + i, 0)
+    const sumY = vals.reduce((s, y) => s + y, 0)
+    const sumXY = vals.reduce((s, y, i) => s + i * y, 0)
+    const sumX2 = vals.reduce((s, _, i) => s + i * i, 0)
     const denom = n * sumX2 - sumX * sumX
 
     return denom === 0 ? 0 : (n * sumXY - sumX * sumY) / denom
@@ -568,10 +682,10 @@ export class WeaviateAnalyticsService extends AnalyticsService {
   ): { low: number; medium: number; high: number; critical: number } {
     const dist = { low: 0, medium: 0, high: 0, critical: 0 }
     for (const a of anomalies) {
-      if      (a.anomalyScore < ANOMALY_THRESHOLDS.low)    dist.low++
+      if (a.anomalyScore < ANOMALY_THRESHOLDS.low) dist.low++
       else if (a.anomalyScore < ANOMALY_THRESHOLDS.medium) dist.medium++
-      else if (a.anomalyScore < ANOMALY_THRESHOLDS.high)   dist.high++
-      else                                                  dist.critical++
+      else if (a.anomalyScore < ANOMALY_THRESHOLDS.high) dist.high++
+      else dist.critical++
     }
     return dist
   }
@@ -619,14 +733,14 @@ export class WeaviateAnalyticsService extends AnalyticsService {
    * Proxy: clusters whose firstSeen is within the most-recent 25 % of the window.
    */
   private extractEmergingPatterns(
-    clusters:  any[],
+    clusters: any[],
     snapshots: RankingSnapshot[],
   ): string[] {
     if (!snapshots.length || !clusters.length) return []
 
-    const timestamps  = snapshots.map(s => s.timestamp.getTime())
+    const timestamps = snapshots.map(s => s.timestamp.getTime())
     const windowStart = Math.min(...timestamps)
-    const windowEnd   = Math.max(...timestamps)
+    const windowEnd = Math.max(...timestamps)
     const recentCutoff = windowStart + (windowEnd - windowStart) * 0.75
 
     return clusters
@@ -650,8 +764,8 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     if (!clusters.length) return 0
 
     const coherences = clusters.map(c => normalisedCoherence(c.coherence ?? 0))
-    const mean       = coherences.reduce((s, v) => s + v, 0) / coherences.length
-    const variance   = coherences.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / coherences.length
+    const mean = coherences.reduce((s, v) => s + v, 0) / coherences.length
+    const variance = coherences.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / coherences.length
 
     return Math.round(Math.sqrt(variance) * 100 * 10) / 10
   }
@@ -665,9 +779,9 @@ export class WeaviateAnalyticsService extends AnalyticsService {
    * These two metrics are complementary rather than double-counting the same scores.
    */
   private calculateEnhancedMetrics(
-    snapshots:  RankingSnapshot[],
-    clusters:   any[],
-    anomalies:  ContentAnomaly[],
+    snapshots: RankingSnapshot[],
+    clusters: any[],
+    anomalies: ContentAnomaly[],
   ): EnhancedMetrics {
     // semanticStability: mean normalised coherence → [0, 100]
     const avgNormCoherence = clusters.length > 0
@@ -677,11 +791,11 @@ export class WeaviateAnalyticsService extends AnalyticsService {
 
     // contentCoherence: cluster semantic diversity (independent of coherence)
     // High diversity = well-separated topic clusters = high content coherence
-    const clusterDiversity  = this.calculateSemanticDiversity(clusters)
-    const contentCoherence  = Math.min(100, Math.max(0, clusterDiversity * 100))
+    const clusterDiversity = this.calculateSemanticDiversity(clusters)
+    const contentCoherence = Math.min(100, Math.max(0, clusterDiversity * 100))
 
     // domainDiversity: Shannon entropy over domain frequencies → [0, 100]
-    const allDomains    = snapshots.flatMap(
+    const allDomains = snapshots.flatMap(
       s => (s.results ?? []).map(r => r.domain).filter(Boolean),
     ) as string[]
     const diversityIndex = this.computeDomainDiversity(allDomains)
@@ -690,9 +804,9 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       semanticStability,
       contentCoherence,
       diversityIndex,
-      anomalyCount:           anomalies.length,
+      anomalyCount: anomalies.length,
       // clusterQuality uses the normalised coherence (0-1 scale), not the 0-100 one
-      clusterQuality:         avgNormCoherence,
+      clusterQuality: avgNormCoherence,
       vectorSpaceUtilization: Math.min(100, clusters.length * 10),
     }
   }
@@ -705,11 +819,11 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     for (const d of domains) counts.set(d, (counts.get(d) ?? 0) + 1)
 
     const total = domains.length
-    const k     = counts.size
+    const k = counts.size
     if (k <= 1) return 0
 
     const maxH = Math.log2(k)
-    let   H    = 0
+    let H = 0
     for (const c of counts.values()) {
       const p = c / total
       H -= p * Math.log2(p)
@@ -736,7 +850,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       }
     }
 
-    let best  = "mixed_content"
+    let best = "mixed_content"
     let bestC = 0
     for (const [w, c] of counts) {
       if (c > bestC) { best = w; bestC = c }
@@ -748,12 +862,12 @@ export class WeaviateAnalyticsService extends AnalyticsService {
 
   private emptyContentEvolution(): SemanticInsights["contentEvolution"] {
     return {
-      periods:         [],
-      overallTrend:    "stable",
-      volatility:      0,
-      trendDirection:  "stable",
-      discoveryRate:   0,
-      stabilityTrend:  [],
+      periods: [],
+      overallTrend: "stable",
+      volatility: 0,
+      trendDirection: "stable",
+      discoveryRate: 0,
+      stabilityTrend: [],
       contentTurnover: 0,
     }
   }
@@ -763,32 +877,32 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     return {
       ...base,
       semanticInsights: {
-        contentAnomalies: [] as any,
-        semanticClusters: [] as any,
+        contentAnomalies: { count: 0, anomalies: [], severityDistribution: { low: 0, medium: 0, high: 0, critical: 0 } },
+        semanticClusters: { clusters: [], diversity: 0, dominantThemes: [] },
         contentEvolution: this.emptyContentEvolution(),
         weaviateMetrics: {
-          totalVectors:  0,
+          totalVectors: 0,
           avgSimilarity: 0,
-          clusterCount:  0,
-          isConnected:   false,
-          cacheStats:    { size: 0, hitRate: 0, maxSize: 0 },
+          clusterCount: 0,
+          isConnected: false,
+          cacheStats: { size: 0, hitRate: 0, maxSize: 0 },
         },
         trendAnalysis: {
-          growingTopics:    [],
-          decliningTopics:  [],
+          growingTopics: [],
+          decliningTopics: [],
           emergingPatterns: [],
         },
       },
       enhancedMetrics: {
-        semanticStability:      0,
-        contentCoherence:       0,
-        diversityIndex:         0,
-        anomalyCount:           0,
-        clusterQuality:         0,
+        semanticStability: 0,
+        contentCoherence: 0,
+        diversityIndex: 0,
+        anomalyCount: 0,
+        clusterQuality: 0,
         vectorSpaceUtilization: 0,
       },
       isWeaviateSource: true,
-      dataSourceType:   "weaviate",
+      dataSourceType: "weaviate",
     } as WeaviateAnalyticsData
   }
 }

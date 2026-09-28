@@ -210,28 +210,18 @@ export class AppwriteComparisonDocumentMovementAdapter
       after: number | null
     },
   ) {
-    const [
-      detail,
-      before,
-      after,
-      accepted,
-    ] = await Promise.all([
-      this.datasets.getDatasetDetail(
-        ownerUserId,
-        datasetId,
-      ),
-      this.snapshots.get(
-        beforeSnapshotId,
-      ),
-      this.snapshots.get(
-        afterSnapshotId,
-      ),
-      this.judgments.getAcceptedJudgmentsForEvaluationQuery(
-        ownerUserId,
-        datasetId,
-        evaluationQueryId,
-      ),
-    ])
+   const [detail, before, after, accepted] = await Promise.all([
+  this.datasets.getDatasetDetail(
+    ownerUserId,
+    datasetId,
+  ),
+  this.snapshots.get(beforeSnapshotId),
+  this.snapshots.get(afterSnapshotId),
+  this.judgments.listAcceptedJudgments(
+    datasetId,
+    evaluationQueryId,
+  ),
+])
 
     /*
      * Document movement must be evaluated against an immutable dataset so
