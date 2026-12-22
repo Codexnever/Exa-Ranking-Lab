@@ -22,6 +22,7 @@ import type {
   StrategyBenchmark,
   StrategyExecution,
 } from "@/types/evaluation-strategy";
+import type { EvaluationWeaviateBenchmarkResult } from "@/app/services/evaluation/evaluation-weaviate-benchmark-service";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -135,4 +136,8 @@ export const evaluationApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  weaviateSearch: (datasetId: string, evaluationQueryId: string, limit = 10) =>
+    request<EvaluationWeaviateBenchmarkResult>(
+      `/api/evaluation/datasets/${encodeURIComponent(datasetId)}/queries/${encodeURIComponent(evaluationQueryId)}/weaviate-search?limit=${encodeURIComponent(String(limit))}`,
+    ),
 };

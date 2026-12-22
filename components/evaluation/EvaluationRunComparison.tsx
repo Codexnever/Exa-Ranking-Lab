@@ -49,6 +49,7 @@ export function EvaluationRunComparison({
   onAfter,
   onCompare,
   result,
+  queryLabels,
   loading,
   error,
 }: {
@@ -59,9 +60,11 @@ export function EvaluationRunComparison({
   onAfter: (id: string) => void;
   onCompare: () => void;
   result?: Comparison;
+  queryLabels?: Record<string, string>;
   loading?: boolean;
   error?: string;
 }) {
+  const queryName = (id: string) => queryLabels?.[id] ?? id;
   return (
     <section className="space-y-4" aria-label="Compare Evaluation Runs">
       <h2 className="flex items-center gap-2 text-xl font-semibold">
@@ -182,7 +185,7 @@ export function EvaluationRunComparison({
                 {result.largestLosses.length ? (
                   result.largestLosses.map(item => (
                     <p key={item.evaluationQueryId}>
-                      {item.evaluationQueryId}: {item.primaryDelta!.toFixed(3)}
+                      {queryName(item.evaluationQueryId)}: {item.primaryDelta!.toFixed(3)}
                     </p>
                   ))
                 ) : (
@@ -198,7 +201,7 @@ export function EvaluationRunComparison({
                 {result.largestGains.length ? (
                   result.largestGains.map(item => (
                     <p key={item.evaluationQueryId}>
-                      {item.evaluationQueryId}: +{item.primaryDelta!.toFixed(3)}
+                      {queryName(item.evaluationQueryId)}: +{item.primaryDelta!.toFixed(3)}
                     </p>
                   ))
                 ) : (
@@ -209,6 +212,7 @@ export function EvaluationRunComparison({
           </div>
           <DocumentMovementEvidence
             evidence={result.documentEvidence}
+            queryLabels={queryLabels}
             queries={result.perQueryComparisons.flatMap(item =>
               item.documentMovement ? [item.documentMovement] : [],
             )}
@@ -221,7 +225,7 @@ export function EvaluationRunComparison({
               <CardContent className="space-y-1">
                 {result.driftEvidence.map(item => (
                   <p key={item.evaluationQueryId}>
-                    {item.evaluationQueryId}: drift {item.driftScore.toFixed(1)}/100 ·{" "}
+                    {queryName(item.evaluationQueryId)}: drift {item.driftScore.toFixed(1)}/100 ·{" "}
                     {item.newResults} new · {item.droppedResults} dropped ·{" "}
                     {item.decomposition.dominantCause}
                   </p>

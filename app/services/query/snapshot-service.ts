@@ -102,7 +102,7 @@ export class SnapshotService {
         return filtered
       }
 
-      const PAGE_SIZE = 100
+      const PAGE_SIZE = 25
       const baseQueries = [Query.orderDesc("timestamp")]
       if (queryId) baseQueries.push(Query.equal("queryId", queryId))
       if (userId)  baseQueries.push(Query.equal("userId",  userId))

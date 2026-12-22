@@ -258,19 +258,31 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       const cutoff = new Date(Date.now() - timeRangeMs).toISOString()
       const where = searchResultWhere(userId, cutoff)
 
-      const response = await this.weaviate.client.graphql
-        .get()
-        .withClassName(COLLECTION_NAME)
-        .withFields(`
-          url title snippet domain position score queryId snapshotId
-          userId timestamp contentHash category
-          _additional { id vector }
-        `)
-        .withWhere(where)
-        .withLimit(limit)
-        .do()
+      const objects = await this.weaviate.fetchSearchResults({
+        userId,
+        timeRangeMs,
+        limit,
+        returnProperties: [
+          "url",
+          "title",
+          "snippet",
+          "domain",
+          "position",
+          "score",
+          "queryId",
+          "snapshotId",
+          "userId",
+          "timestamp",
+          "contentHash",
+          "category",
+        ],
+        includeVector: true,
+      })
 
-      const items: any[] = response.data?.Get?.[COLLECTION_NAME] ?? []
+      const items: any[] = objects.map(obj => ({
+        ...obj.properties,
+        _additional: { id: obj.id, vector: obj.vector },
+      }))
       if (!items.length) return { snapshots: [], nextCursor: null }
 
       // Group by snapshotId (or queryId+day as fallback)
@@ -360,12 +372,9 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     try {
       await this.weaviate.initialize()
 
-      const cutoff = new Date(Date.now() - timeRangeMs).toISOString()
       const batchSize = 150
       const allItems: any[] = []
       let offset = 0
-
-      const where = searchResultWhere(userId, cutoff)
 
       while (true) {
         // FIX: hard ceiling — never exceed Weaviate's queryMaximumResults cap
@@ -377,16 +386,19 @@ export class WeaviateAnalyticsService extends AnalyticsService {
           break
         }
 
-        const res = await this.weaviate.client.graphql
-          .get()
-          .withClassName(COLLECTION_NAME)
-          .withFields(`queryId title snippet url _additional { vector }`)
-          .withWhere(where)
-          .withLimit(batchSize)
-          .withOffset(offset)
-          .do()
+        const objects = await this.weaviate.fetchSearchResults({
+          userId,
+          timeRangeMs,
+          limit: batchSize,
+          offset,
+          returnProperties: ["queryId", "title", "snippet", "url"],
+          includeVector: true,
+        })
 
-        const batch: any[] = res.data?.Get?.[COLLECTION_NAME] ?? []
+        const batch: any[] = objects.map(obj => ({
+          ...obj.properties,
+          _additional: { vector: obj.vector },
+        }))
         allItems.push(...batch)
 
         if (batch.length < batchSize) break   // last page

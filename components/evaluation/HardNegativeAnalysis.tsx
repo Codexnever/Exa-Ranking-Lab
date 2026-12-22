@@ -73,7 +73,13 @@ function Candidate({ candidate }: { candidate: HardNegativeCandidate }) {
     </Card>
   );
 }
-export function HardNegativeAnalysis({ analysis }: { analysis: Analysis }) {
+export function HardNegativeAnalysis({
+  analysis,
+  queryLabels,
+}: {
+  analysis: Analysis;
+  queryLabels?: Record<string, string>;
+}) {
   return (
     <section className="space-y-4" aria-label="Hard Negative Analysis">
       <h2 className="text-xl font-semibold">
@@ -106,7 +112,7 @@ export function HardNegativeAnalysis({ analysis }: { analysis: Analysis }) {
             .map(query => (
               <details open key={query.evaluationQueryId}>
                 <summary className="font-semibold">
-                  Query {query.evaluationQueryId} · {query.candidateCount} candidates
+                  Query {queryLabels?.[query.evaluationQueryId] ?? query.evaluationQueryId} · {query.candidateCount} candidates
                 </summary>
                 <div className="mt-3 space-y-3">
                   {analysis.candidates

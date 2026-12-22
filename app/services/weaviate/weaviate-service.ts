@@ -14,6 +14,11 @@
 //     collection slot and will block creation of "ExaRankingData".
 
 import weaviate, { WeaviateClient, ApiKey } from "weaviate-ts-client"
+import type {
+  FilterValue,
+  Filters as WeaviateV3Filters,
+  WeaviateClient as WeaviateV3Client,
+} from "weaviate-client"
 import type { RankingSnapshot, QueryConfig } from "@/types/type"
 import { getDocumentIdentity } from "@/utils/canonicalize-document-url"
 import {
@@ -583,12 +588,63 @@ class TokenAwareChunker {
 //    the same collection name — single source of truth.
 export const COLLECTION_NAME = "ExaRankingData"
 
+const EXA_RANKING_PROPERTIES = [
+  // ── Discriminator ──────────────────────────────────────────────────
+  { name: "recordType", dataType: ["text"] },  // search_result | query_intent | drift_pattern
+
+  // ── Common fields ───────────────────────────────────────────────────
+  { name: "userId", dataType: ["text"] },
+  { name: "queryId", dataType: ["text"] },
+  { name: "timestamp", dataType: ["date"] },
+  { name: "binaryCode", dataType: ["blob"] },
+  { name: "pqCode", dataType: ["blob"] },
+  { name: "quantizationMethod", dataType: ["text"] },
+
+  // ── search_result fields ────────────────────────────────────────────
+  { name: "url", dataType: ["text"] },
+  { name: "title", dataType: ["text"] },
+  { name: "snippet", dataType: ["text"] },
+  { name: "domain", dataType: ["text"] },
+  { name: "position", dataType: ["int"] },
+  { name: "score", dataType: ["number"] },
+  { name: "snapshotId", dataType: ["text"] },
+  { name: "contentHash", dataType: ["text"] },
+  { name: "category", dataType: ["text"] },
+
+  // ── query_intent fields ─────────────────────────────────────────────
+  { name: "name", dataType: ["text"] },
+  { name: "query", dataType: ["text"] },
+  { name: "lastRun", dataType: ["date"] },
+
+  // ── drift_pattern fields ────────────────────────────────────────────
+  { name: "previousSnapshotId", dataType: ["text"] },
+  { name: "driftScore", dataType: ["number"] },
+  { name: "contentChanges", dataType: ["int"] },
+]
+
 // Legacy class names from the old 3-class schema. If these exist, they
 // occupy the 1-collection slot and must be deleted via the Weaviate console.
 export const LEGACY_CLASS_NAMES = ["SearchResult", "QueryIntent", "DriftPattern"]
 
+function extractDefaultVector(vectors: unknown): number[] | undefined {
+  if (isFiniteVector(vectors)) return vectors
+  if (vectors && typeof vectors === "object") {
+    const def = (vectors as Record<string, unknown>).default
+    if (isFiniteVector(def)) return def
+    for (const value of Object.values(vectors as Record<string, unknown>)) {
+      if (isFiniteVector(value)) return value
+    }
+  }
+  return undefined
+}
+
 export class WeaviateService {
   private _client!: WeaviateClient
+  private _v3Client: WeaviateV3Client | null = null
+  private _v3Filters: typeof WeaviateV3Filters | null = null
+  private _v3ClientPromise: Promise<WeaviateV3Client> | null = null
+  private multiTenancyEnabled = false
+  private knownTenants = new Set<string>()
   private isConnected = false
   private initPromise: Promise<void> | null = null
 
@@ -616,6 +672,125 @@ export class WeaviateService {
   get client(): WeaviateClient {
     if (!this._client) throw new Error("[WeaviateService] Client not initialized. Call initialize() first.")
     return this._client
+  }
+
+  /**
+   * Lazily initializes the Weaviate v3 gRPC client for read/search queries.
+   * Newer Weaviate Cloud clusters (including HFresh serverless) disable the
+   * legacy GraphQL API (HTTP 410), so all reads must go over gRPC instead.
+   */
+  private async getV3Client(): Promise<WeaviateV3Client> {
+    if (this._v3Client) return this._v3Client
+    if (this._v3ClientPromise) return this._v3ClientPromise
+
+    const configuredUrl = process.env.WEAVIATE_URL?.trim() ?? ""
+    const apiKey = process.env.WEAVIATE_API_KEY?.trim() ?? ""
+    if (!configuredUrl) throw new Error("[WeaviateService] WEAVIATE_URL not set")
+    if (!apiKey) throw new Error("[WeaviateService] WEAVIATE_API_KEY not set")
+    const origin = /^https?:\/\//i.test(configuredUrl) ? configuredUrl : `https://${configuredUrl}`
+
+    this._v3ClientPromise = import("weaviate-client")
+      .then(async mod => {
+        const weaviateV3 = mod.default
+        const client = await weaviateV3.connectToWeaviateCloud(origin, {
+          authCredentials: new weaviateV3.ApiKey(apiKey),
+          skipInitChecks: true,
+          timeout: {
+            init: Math.ceil(this.CONNECTION_TIMEOUT / 1000),
+            query: Math.ceil(this.CONNECTION_TIMEOUT / 1000),
+            insert: Math.ceil(this.CONNECTION_TIMEOUT / 1000),
+          },
+        })
+        this._v3Filters = mod.Filters
+        this._v3Client = client
+        return client
+      })
+      .catch(err => {
+        this._v3ClientPromise = null
+        throw err
+      })
+
+    return this._v3ClientPromise
+  }
+
+  private getFilters(): typeof WeaviateV3Filters {
+    if (!this._v3Filters) {
+      throw new Error("[WeaviateService] Weaviate v3 filters are not initialized")
+    }
+    return this._v3Filters
+  }
+
+  private async ensureTenant(tenant: string): Promise<void> {
+    if (!this.multiTenancyEnabled || !tenant || this.knownTenants.has(tenant)) return
+    const v3 = await this.getV3Client()
+    const base = v3.collections.use(COLLECTION_NAME)
+    const existing = await this.withRetry(
+      () => base.tenants.getByName(tenant),
+      `Check Weaviate tenant ${tenant}`
+    )
+    if (!existing) {
+      await this.withRetry(
+        () => base.tenants.create({ name: tenant }),
+        `Create Weaviate tenant ${tenant}`
+      )
+    } else if (existing.activityStatus !== "ACTIVE") {
+      await this.withRetry(
+        () => base.tenants.activate(tenant),
+        `Activate Weaviate tenant ${tenant}`
+      )
+    }
+    this.knownTenants.add(tenant)
+  }
+
+  private async getCollection(tenant?: string) {
+    const v3 = await this.getV3Client()
+    const base = v3.collections.use(COLLECTION_NAME)
+    if (this.multiTenancyEnabled) {
+      if (!tenant) {
+        throw new Error(`[WeaviateService] Collection "${COLLECTION_NAME}" has multi-tenancy enabled; userId/tenant is required`)
+      }
+      await this.ensureTenant(tenant)
+      return base.withTenant(tenant)
+    }
+    return base
+  }
+
+  async fetchSearchResults(options: {
+    userId: string
+    timeRangeMs: number
+    limit?: number
+    offset?: number
+    returnProperties?: string[]
+    includeVector?: boolean
+  }): Promise<Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>> {
+    if (!this.isConnected) await this.initialize()
+    const collection = await this.getCollection(options.userId)
+    const cutoffDate = new Date(Date.now() - options.timeRangeMs)
+
+    const Filters = this.getFilters()
+    const filters = Filters.and(
+      collection.filter.byProperty("recordType").equal("search_result"),
+      collection.filter.byProperty("userId").equal(options.userId),
+      collection.filter.byProperty("timestamp").greaterThan(cutoffDate),
+    )
+
+    const res = await this.withRetry(
+      () =>
+        collection.query.fetchObjects({
+          filters,
+          limit: options.limit ?? 300,
+          ...(options.offset ? { offset: options.offset } : {}),
+          ...(options.returnProperties ? { returnProperties: options.returnProperties } : {}),
+          ...(options.includeVector ? { includeVector: true } : {}),
+        }),
+      "fetch search results (gRPC)"
+    )
+
+    return res.objects.map(obj => ({
+      id: obj.uuid,
+      properties: obj.properties as Record<string, unknown>,
+      vector: options.includeVector ? extractDefaultVector(obj.vectors) : undefined,
+    }))
   }
 
   // ── Initialization ─────────────────────────────────────────────────────────
@@ -773,6 +948,13 @@ export class WeaviateService {
       const requestedQuantization =
         getRequestedWeaviateQuantization()
 
+      this.multiTenancyEnabled = Boolean(
+        (collection.multiTenancyConfig as { enabled?: boolean } | undefined)?.enabled,
+      )
+      if (this.multiTenancyEnabled) {
+        console.log(`[WeaviateService] Collection "${COLLECTION_NAME}" has multi-tenancy enabled (tenant = userId).`)
+      }
+
       const plan = planNativeRqUpdate(
         collection,
         requestedQuantization,
@@ -801,6 +983,34 @@ export class WeaviateService {
         )
       }
 
+      // Self-heal missing properties if the collection was created empty or from an older schema.
+      const existingProps = new Set(
+        Array.isArray(collection.properties)
+          ? (collection.properties as Array<{ name?: string }>)
+              .map(prop => prop.name)
+              .filter((name): name is string => Boolean(name))
+          : [],
+      )
+      const missingProps = EXA_RANKING_PROPERTIES.filter(prop => !existingProps.has(prop.name))
+      if (missingProps.length > 0) {
+        console.warn(
+          `[WeaviateService] Collection "${COLLECTION_NAME}" is missing ${missingProps.length} property(ies): ` +
+          `${missingProps.map(p => p.name).join(", ")}. Adding them now...`,
+        )
+        for (const prop of missingProps) {
+          await this.withRetry(
+            () =>
+              this._client.schema
+                .propertyCreator()
+                .withClassName(COLLECTION_NAME)
+                .withProperty(prop)
+                .do(),
+            `Add property ${prop.name} to ${COLLECTION_NAME}`,
+          )
+        }
+        console.log(`[WeaviateService] Added ${missingProps.length} missing property(ies) to "${COLLECTION_NAME}".`)
+      }
+
       return
     }
 
@@ -817,50 +1027,19 @@ export class WeaviateService {
     const requestedQuantization = getRequestedWeaviateQuantization()
     if (requestedQuantization === "rq-8") {
       planNativeRqUpdate({ vectorIndexType: "hnsw" }, requestedQuantization, serverVersion)
-      console.log(`[WeaviateService] Creating collection "${COLLECTION_NAME}" with native quantization: ${requestedQuantization} & ${requestedQuantization === "rq-8" ? "RQ-8 enabled" : "no quantization"}`)
-
     }
-    const unifiedClass = {
+    const baseClass = {
       class: COLLECTION_NAME,
       vectorizer: "none",
+      description: "Unified collection for search results, query intents, and drift patterns",
+      properties: EXA_RANKING_PROPERTIES,
+    }
+    const unifiedClass = {
+      ...baseClass,
       vectorIndexType: "hnsw",
       ...(requestedQuantization === "rq-8"
         ? { vectorIndexConfig: { rq: { enabled: true, bits: 8, rescoreLimit: 20 } } }
         : {}),
-      description: "Unified collection for search results, query intents, and drift patterns",
-      properties: [
-        // ── Discriminator ──────────────────────────────────────────────────
-        { name: "recordType", dataType: ["text"] },  // search_result | query_intent | drift_pattern
-
-        // ── Common fields ───────────────────────────────────────────────────
-        { name: "userId", dataType: ["text"] },
-        { name: "queryId", dataType: ["text"] },
-        { name: "timestamp", dataType: ["date"] },
-        { name: "binaryCode", dataType: ["blob"] },
-        { name: "pqCode", dataType: ["blob"] },
-        { name: "quantizationMethod", dataType: ["text"] },
-
-        // ── search_result fields ────────────────────────────────────────────
-        { name: "url", dataType: ["text"] },
-        { name: "title", dataType: ["text"] },
-        { name: "snippet", dataType: ["text"] },
-        { name: "domain", dataType: ["text"] },
-        { name: "position", dataType: ["int"] },
-        { name: "score", dataType: ["number"] },
-        { name: "snapshotId", dataType: ["text"] },
-        { name: "contentHash", dataType: ["text"] },
-        { name: "category", dataType: ["text"] },
-
-        // ── query_intent fields ─────────────────────────────────────────────
-        { name: "name", dataType: ["text"] },
-        { name: "query", dataType: ["text"] },
-        { name: "lastRun", dataType: ["date"] },
-
-        // ── drift_pattern fields ────────────────────────────────────────────
-        { name: "previousSnapshotId", dataType: ["text"] },
-        { name: "driftScore", dataType: ["number"] },
-        { name: "contentChanges", dataType: ["int"] },
-      ],
     }
     try {
       console.log(`[WeaviateService] Creating collection "${COLLECTION_NAME}" with native quantization: ${requestedQuantization} & ${requestedQuantization === "rq-8" ? "RQ-8 enabled" : "no quantization"}`)
@@ -871,7 +1050,28 @@ export class WeaviateService {
       console.log(`[WeaviateService] Created collection: ${COLLECTION_NAME}`)
       this.quantizationStatus = requestedQuantization
     } catch (err: any) {
-      const msg = err?.message ?? String(err)
+      const msg = formatError(err)
+      if (/CONFIG_NOT_ALLOWED/i.test(msg) && /hfresh/i.test(msg)) {
+        console.warn(
+          `[WeaviateService] Server restricts vector_index_type to "hfresh"; ` +
+          `creating "${COLLECTION_NAME}" with HFresh (mandatory 1-bit RQ managed by Weaviate).`
+        )
+        const hfreshClass = {
+          ...baseClass,
+          vectorIndexType: "hfresh",
+        }
+        await this.withRetry(
+          () => this._client.schema.classCreator().withClass(hfreshClass).do(),
+          `Create collection ${COLLECTION_NAME} (hfresh)`
+        )
+        console.log(`[WeaviateService] Created collection: ${COLLECTION_NAME} (hfresh)`)
+        this.quantizationStatus = "hfresh"
+        const createdSchema = await this._client.schema.classGetter().withClassName(COLLECTION_NAME).do()
+        this.multiTenancyEnabled = Boolean(
+          (createdSchema?.multiTenancyConfig as { enabled?: boolean } | undefined)?.enabled,
+        )
+        return
+      }
       if (msg.includes("USAGE_LIMIT_EXCEEDED") || msg.includes("429")) {
         console.error(
           `[WeaviateService] ❌ Cannot create "${COLLECTION_NAME}" — collection limit reached. ` +
@@ -909,7 +1109,7 @@ export class WeaviateService {
         //    shape — weaviate-ts-client sometimes throws plain objects
         //    or bare status codes instead of Error instances.
         const msg = formatError(e)
-        if (/\b4\d{2}\b/.test(msg) || (e?.status >= 400 && e?.status < 500)) {
+        if (/\b4\d{2}\b/.test(msg) || /no such prop with name|multi-tenancy enabled/i.test(msg) || (e?.status >= 400 && e?.status < 500)) {
           console.warn(`[WeaviateService][Weaviate] ${ctx} — non-retryable: ${msg}`)
           throw e
         }
@@ -1039,20 +1239,18 @@ export class WeaviateService {
       pending.map(p => p.key)
     )
 
-    // Phase 3: send full vectors; Weaviate owns optional index compression.
-    const toInsert = pending.map((p, idx) => {
-      return {
-        class: COLLECTION_NAME,
-        properties: p.properties,
-        vector: vectors[idx],
-      }
-    })
+    // Phase 3: batch insert via v3 gRPC (supports both single-tenant and multi-tenant clusters)
+    const collection = await this.getCollection(snapshot.userId)
+    const toInsert = pending.map((p, idx) => ({
+      properties: p.properties as Record<string, string | number>,
+      vectors: vectors[idx],
+    }))
 
     // Phase 4: batch insert in chunks of BATCH_SIZE
     for (let i = 0; i < toInsert.length; i += this.BATCH_SIZE) {
       const batch = toInsert.slice(i, i + this.BATCH_SIZE)
       await this.withRetry(
-        () => this._client.batch.objectsBatcher().withObjects(...batch).do(),
+        () => collection.data.insertMany(batch),
         `batch insert snapshot ${snapshot.id} (${i}-${i + batch.length})`
       )
       if (i + this.BATCH_SIZE < toInsert.length) {
@@ -1078,34 +1276,38 @@ export class WeaviateService {
     // the single getEmbedding approach and the new cache namespace rules.
     const vectors = await this.getBatchEmbeddings(texts, texts)
 
-    // 2. Map to Weaviate's expected batch object shape
-    const toInsert = queries.map((query, idx) => ({
-      class: COLLECTION_NAME,
-      properties: {
-        recordType: "query_intent",
-        queryId: query.id,
-        name: query.name,
-        query: query.query,
-        category: query.category,
-        userId: query.userId,
-        timestamp: query.createdAt.toISOString(),
-        lastRun: query.lastRun?.toISOString() ?? null,
-      },
-      vector: vectors[idx], // Full vectors; Weaviate handles the 8-bit RQ natively
-    }))
+    // 2. Group by userId so multi-tenant inserts write to the owning user's tenant
+    const byUser = new Map<string, Array<{ properties: Record<string, string | null>; vectors: number[] }>>()
+    queries.forEach((query, idx) => {
+      const bucket = byUser.get(query.userId) ?? []
+      bucket.push({
+        properties: {
+          recordType: "query_intent",
+          queryId: query.id,
+          name: query.name,
+          query: query.query,
+          category: query.category,
+          userId: query.userId,
+          timestamp: query.createdAt.toISOString(),
+          lastRun: query.lastRun?.toISOString() ?? null,
+        },
+        vectors: vectors[idx],
+      })
+      byUser.set(query.userId, bucket)
+    })
 
     // 3. Insert into Weaviate using BATCH_SIZE chunks (defaults to 20)
-    for (let i = 0; i < toInsert.length; i += this.BATCH_SIZE) {
-      const batch = toInsert.slice(i, i + this.BATCH_SIZE)
-
-      await this.withRetry(
-        () => this._client.batch.objectsBatcher().withObjects(...batch).do(),
-        `batch insert queries (${i} to ${i + batch.length})`
-      )
-
-      // Brief pause between batch chunks to prevent rate-limiting
-      if (i + this.BATCH_SIZE < toInsert.length) {
-        await new Promise(r => setTimeout(r, 300))
+    for (const [userId, items] of byUser) {
+      const collection = await this.getCollection(userId)
+      for (let i = 0; i < items.length; i += this.BATCH_SIZE) {
+        const batch = items.slice(i, i + this.BATCH_SIZE)
+        await this.withRetry(
+          () => collection.data.insertMany(batch),
+          `batch insert queries (${i} to ${i + batch.length})`
+        )
+        if (i + this.BATCH_SIZE < items.length) {
+          await new Promise(r => setTimeout(r, 300))
+        }
       }
     }
   }
@@ -1127,132 +1329,159 @@ export class WeaviateService {
 
     // Historical storage remains broad. Benchmark callers add an explicit
     // source-query + frozen snapshot scope without changing analytics queries.
-    const where = buildSearchResultWhere(userId, category, scope)
+    buildSearchResultWhere(userId, category, scope) // validates scope arguments
     const candidateLimit = Math.min(
       MAX_SEARCH_CANDIDATES,
       Math.max(MIN_SEARCH_CANDIDATES, limit * SEARCH_CANDIDATE_MULTIPLIER),
     )
 
+    const collection = await this.getCollection(userId)
+    const Filters = this.getFilters()
+
+    const operands: FilterValue[] = [
+      collection.filter.byProperty("recordType").equal("search_result"),
+      collection.filter.byProperty("userId").equal(userId),
+    ]
+    if (category) {
+      operands.push(collection.filter.byProperty("category").equal(category))
+    }
+    if (scope) {
+      operands.push(collection.filter.byProperty("queryId").equal(scope.sourceQueryId))
+      operands.push(
+        scope.snapshotIds.length === 1
+          ? collection.filter.byProperty("snapshotId").equal(scope.snapshotIds[0])
+          : Filters.or(
+              ...scope.snapshotIds.map(snapshotId =>
+                collection.filter.byProperty("snapshotId").equal(snapshotId)
+              )
+            )
+      )
+    }
+
     const result = await this.withRetry(
-      () => this._client.graphql
-        .get()
-        .withClassName(COLLECTION_NAME)
-        .withFields(`url title snippet domain position score queryId timestamp contentHash category _additional { certainty distance }`)
-        .withNearVector({ vector: qVec, certainty })
-        .withWhere(where)
-        .withLimit(candidateLimit)
-        .do(),
+      () =>
+        collection.query.nearVector(qVec, {
+          ...(certainty > 0 ? { certainty } : {}),
+          filters: Filters.and(...operands),
+          limit: candidateLimit,
+          returnProperties: [
+            "url",
+            "title",
+            "snippet",
+            "domain",
+            "position",
+            "score",
+            "queryId",
+            "timestamp",
+            "contentHash",
+            "category",
+          ],
+          returnMetadata: ["certainty", "distance"],
+        }),
       "semantic search"
     )
 
-    const items: any[] = result.data?.Get?.[COLLECTION_NAME] ?? []
-
-    const hits = items.map(it => ({
-      id: `${it.queryId}_${it.position}`,
-      url: it.url,
-      title: it.title,
-      snippet: it.snippet,
-      domain: it.domain,
-      position: it.position,
-      score: it.score,
-      contentHash: it.contentHash,
-      timestamp: new Date(it.timestamp),
-      similarity: it._additional?.certainty ?? 0,
-      semanticDistance: it._additional?.distance ?? 0,
-    }))
+    const hits = result.objects.map(obj => {
+      const it = obj.properties as Record<string, any>
+      return {
+        id: `${it.queryId}_${it.position}`,
+        url: it.url,
+        title: it.title,
+        snippet: it.snippet,
+        domain: it.domain,
+        position: it.position,
+        score: it.score,
+        contentHash: it.contentHash,
+        timestamp: new Date(it.timestamp),
+        similarity: obj.metadata?.certainty ?? 0,
+        semanticDistance: obj.metadata?.distance ?? 0,
+      }
+    })
 
     // Preserve native Weaviate order and deduplicate before the final limit.
     return takeUniqueCanonicalSearchHits(hits, limit)
   }
 
-  async findSimilarQueries(queryId: string, limit = 5): Promise<SimilarQuery[]> {
+  async findSimilarQueries(queryId: string, limit = 5, userId?: string): Promise<SimilarQuery[]> {
     if (!this.isConnected) await this.initialize()
 
-    const refWhere = {
-      operator: "And" as const,
-      operands: [
-        { path: ["recordType"], operator: "Equal" as const, valueText: "query_intent" },
-        { path: ["queryId"], operator: "Equal" as const, valueText: queryId },
-      ],
+    if (this.multiTenancyEnabled && !userId) {
+      console.warn(`[WeaviateService] findSimilarQueries skipped: "${COLLECTION_NAME}" requires a tenant (userId).`)
+      return []
     }
 
+    const collection = await this.getCollection(userId)
+    const Filters = this.getFilters()
+
+    const refFilter = Filters.and(
+      collection.filter.byProperty("recordType").equal("query_intent"),
+      collection.filter.byProperty("queryId").equal(queryId),
+    )
+
     const ref = await this.withRetry(
-      () => this._client.graphql
-        .get()
-        .withClassName(COLLECTION_NAME)
-        .withFields("_additional { vector } name query category userId timestamp lastRun queryId")
-        .withWhere(refWhere)
-        .withLimit(1)
-        .do(),
+      () =>
+        collection.query.fetchObjects({
+          filters: refFilter,
+          limit: 1,
+          includeVector: true,
+          returnProperties: ["name", "query", "category", "userId", "timestamp", "lastRun", "queryId"],
+        }),
       "ref query"
     )
 
-    const refItem = ref.data?.Get?.[COLLECTION_NAME]?.[0]
+    const refItem = ref.objects[0]
     if (!refItem) return []
 
-    const refVec = refItem._additional?.vector as number[] | undefined
+    const refVec = extractDefaultVector(refItem.vectors)
     if (!isFiniteVector(refVec)) return []
 
-    const similarWhere = {
-      operator: "And" as const,
-      operands: [
-        { path: ["recordType"], operator: "Equal" as const, valueText: "query_intent" },
-        { path: ["queryId"], operator: "NotEqual" as const, valueText: queryId },
-      ],
-    }
+    const similarFilter = Filters.and(
+      collection.filter.byProperty("recordType").equal("query_intent"),
+      collection.filter.byProperty("queryId").notEqual(queryId),
+    )
 
     const similar = await this.withRetry(
-      () => this._client.graphql
-        .get()
-        .withClassName(COLLECTION_NAME)
-        .withFields("queryId name query category userId timestamp lastRun _additional { certainty }")
-        .withNearVector({ vector: refVec!, certainty: 0.6 })
-        .withWhere(similarWhere)
-        .withLimit(limit * 3)
-        .do(),
+      () =>
+        collection.query.nearVector(refVec, {
+          certainty: 0.6,
+          filters: similarFilter,
+          limit: limit * 3,
+          returnProperties: ["queryId", "name", "query", "category", "userId", "timestamp", "lastRun"],
+          returnMetadata: ["certainty"],
+        }),
       "similar queries"
     )
 
-    const rows: any[] = similar.data?.Get?.[COLLECTION_NAME] ?? []
-
-    return rows.slice(0, limit).map(row => ({
-      id: row.queryId,
-      name: row.name,
-      query: row.query,
-      category: row.category,
-      userId: row.userId,
-      createdAt: new Date(row.timestamp),
-      lastRun: row.lastRun ? new Date(row.lastRun) : undefined,
-      similarity: row._additional?.certainty ?? 0,
-    }))
+    return similar.objects.slice(0, limit).map(obj => {
+      const row = obj.properties as Record<string, any>
+      return {
+        id: row.queryId,
+        name: row.name,
+        query: row.query,
+        category: row.category,
+        userId: row.userId,
+        createdAt: new Date(row.timestamp),
+        lastRun: row.lastRun ? new Date(row.lastRun) : undefined,
+        similarity: obj.metadata?.certainty ?? 0,
+      }
+    })
   }
 
   async detectContentAnomalies(userId: string, timeRangeMs: number): Promise<any[]> {
     if (!this.isConnected) await this.initialize()
 
-    const cutoff = new Date(Date.now() - timeRangeMs).toISOString()
+    const objects = await this.fetchSearchResults({
+      userId,
+      timeRangeMs,
+      limit: 1000,
+      returnProperties: ["url", "title", "snippet", "position", "timestamp", "queryId"],
+      includeVector: true,
+    })
 
-    const where = {
-      operator: "And" as const,
-      operands: [
-        { path: ["recordType"], operator: "Equal" as const, valueText: "search_result" },
-        { path: ["userId"], operator: "Equal" as const, valueText: userId },
-        { path: ["timestamp"], operator: "GreaterThan" as const, valueDate: cutoff },
-      ],
-    }
-
-    const res = await this.withRetry(
-      () => this._client.graphql
-        .get()
-        .withClassName(COLLECTION_NAME)
-        .withFields("url title snippet position timestamp queryId _additional { vector }")
-        .withWhere(where)
-        .withLimit(1000)
-        .do(),
-      "anomaly fetch"
-    )
-
-    const rows: any[] = res.data?.Get?.[COLLECTION_NAME] ?? []
+    const rows = objects.map(obj => ({
+      ...obj.properties,
+      _additional: { vector: obj.vector },
+    }))
     if (rows.length < 10) return []
 
     return calculateFullVectorAnomalies(rows)

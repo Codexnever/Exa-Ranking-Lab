@@ -63,9 +63,11 @@ function List({
 export function DocumentMovementEvidence({
   evidence,
   queries,
+  queryLabels,
 }: {
   evidence: AggregateDocumentEvidence;
   queries: QueryDocumentMovementEvidence[];
+  queryLabels?: Record<string, string>;
 }) {
   const highly = evidence.largestDocumentLosses.filter(item => item.relevanceGrade === 2),
     relevant = evidence.largestDocumentGains.filter(item => item.relevanceGrade >= 1);
@@ -100,7 +102,7 @@ export function DocumentMovementEvidence({
             queries.map(query => (
               <details key={query.evaluationQueryId} className="rounded border p-3">
                 <summary className="cursor-pointer font-medium">
-                  Query {query.evaluationQueryId} · {query.summary.judgedDocumentsConsidered} judged
+                  Query {queryLabels?.[query.evaluationQueryId] ?? query.evaluationQueryId} · {query.summary.judgedDocumentsConsidered} judged
                   · {query.summary.presentBefore} present before / {query.summary.presentAfter}{" "}
                   after
                 </summary>

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { evaluationApi } from "@/lib/evaluation-api";
 import type {
   EvaluationDatasetDetail,
-  EvaluationQuery,
   EvaluationQueryJudgments,
   RelevanceGrade,
 } from "@/types/evaluation";
@@ -23,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FreezeReadiness } from "@/components/evaluation/FreezeReadiness";
 import { JudgmentResultList } from "@/components/evaluation/JudgmentResultList";
 import { ConflictReview } from "@/components/evaluation/ConflictReview";
@@ -71,11 +71,16 @@ export default function EvaluationWorkspace() {
   const [drafts, setDrafts] = useState<Record<string, RelevanceGrade>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [viewingBusy, setViewingBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const selectedQuery = detail?.queries.find(q => q.id === selectedQueryId);
+  const selectedSourceQueryId = selectedQuery?.sourceQueryId;
+  const selectedConfigHash = selectedQuery?.configHash;
   const selectedSnapshot = snapshots.find(s => s.id === selectedSnapshotId);
   const frozen = detail?.dataset.status === "frozen";
+  const metricSelectionsRef = useRef(metricSelections);
+  metricSelectionsRef.current = metricSelections;
 
   // FIX (double-fetch on mount):
   // Previously `refresh` had `selectedQueryId` in its dependency array, and read it
@@ -140,24 +145,22 @@ export default function EvaluationWorkspace() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!selectedQuery) return;
-    // FIX (stale-response race): switching the selected benchmark query (or
-    // navigating to a different dataset) while a snapshot/judgment fetch is still
-    // in flight used to let an old response land after a newer one — briefly
-    // showing the wrong query's snapshots/judgments. `cancelled` guards against
-    // that; it's set by the cleanup function whenever this effect re-runs.
+    if (!selectedQueryId || !selectedSourceQueryId) return;
+    // Guard against stale responses when switching benchmark queries quickly.
+    // Read metricSelections via ref so selecting a snapshot does NOT re-run
+    // this effect, wipe unsaved drafts, or re-fetch snapshots/judgments.
     let cancelled = false;
-    setSelectedSnapshotId(metricSelections[selectedQuery.id] ?? "");
+    setSelectedSnapshotId(metricSelectionsRef.current[selectedQueryId] ?? "");
     setDrafts({});
     Promise.all([
-      evaluationApi.snapshots(selectedQuery.sourceQueryId),
-      evaluationApi.judgments(id, selectedQuery.id),
+      evaluationApi.snapshots(selectedSourceQueryId),
+      evaluationApi.judgments(id, selectedQueryId),
     ])
       .then(([all, j]) => {
         if (cancelled) return;
         setSnapshots(
           all.filter(
-            s => !s.metadata.configHash || s.metadata.configHash === selectedQuery.configHash,
+            s => !s.metadata.configHash || s.metadata.configHash === selectedConfigHash,
           ),
         );
         setJudgmentData(j);
@@ -168,7 +171,7 @@ export default function EvaluationWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [id, selectedQuery, metricSelections]);
+  }, [id, selectedQueryId, selectedSourceQueryId, selectedConfigHash]);
 
   useEffect(() => {
     if (!frozen) return;
@@ -209,13 +212,61 @@ export default function EvaluationWorkspace() {
     () => new Set(detail?.queries.map(q => q.sourceQueryId)),
     [detail],
   );
+  const queryLabels = useMemo(
+    () => Object.fromEntries((detail?.queries ?? []).map(q => [q.id, q.name])),
+    [detail],
+  );
   const judgedDisplayed =
-    selectedSnapshot?.results.filter(result =>
-      judgmentData?.judgments.some(j => j.canonicalUrl === canonicalizeDocumentUrl(result.url)),
-    ).length ?? 0;
+    selectedSnapshot?.results.filter(result => {
+      let canonical: string;
+      try {
+        canonical = canonicalizeDocumentUrl(result.url);
+      } catch {
+        canonical = result.url.trim();
+      }
+      return judgmentData?.judgments.some(j => j.canonicalUrl === canonical);
+    }).length ?? 0;
+
+  async function selectLatestSnapshotsForAll() {
+    if (!detail?.queries.length) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const results = await Promise.all(
+        detail.queries.map(async q => {
+          const all = await evaluationApi.snapshots(q.sourceQueryId);
+          const compatible = all
+            .filter(s => !s.metadata.configHash || s.metadata.configHash === q.configHash)
+            .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+          return { queryId: q.id, latest: compatible[0] ?? null };
+        }),
+      );
+      const next: Record<string, string> = {};
+      for (const item of results) {
+        if (item.latest) next[item.queryId] = item.latest.id;
+      }
+      const matched = Object.keys(next).length;
+      setMetricSelections(current => ({ ...current, ...next }));
+      if (selectedQueryId && next[selectedQueryId]) {
+        setSelectedSnapshotId(next[selectedQueryId]);
+      }
+      setNotice(
+        matched > 0
+          ? `Selected latest compatible snapshot for ${matched}/${detail.queries.length} quer${detail.queries.length === 1 ? "y" : "ies"}.`
+          : "No compatible snapshots found for any benchmark query.",
+      );
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function addQueries() {
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       await evaluationApi.addQueries(id, selectedOps);
       setSelectedOps([]);
@@ -230,6 +281,8 @@ export default function EvaluationWorkspace() {
   async function save() {
     if (!selectedQuery || !selectedSnapshot) return;
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       await evaluationApi.saveJudgments(
         id,
@@ -248,10 +301,17 @@ export default function EvaluationWorkspace() {
     }
   }
   async function adjudicate(judgmentId: string, grade: RelevanceGrade, rationale: string) {
-    await evaluationApi.adjudicate(id, judgmentId, grade, rationale);
-    setNotice("Conflict resolved.");
-    if (selectedQuery) setJudgmentData(await evaluationApi.judgments(id, selectedQuery.id));
-    await refresh();
+    setError("");
+    setNotice("");
+    try {
+      await evaluationApi.adjudicate(id, judgmentId, grade, rationale);
+      setNotice("Conflict resolved.");
+      if (selectedQuery) setJudgmentData(await evaluationApi.judgments(id, selectedQuery.id));
+      await refresh();
+    } catch (e) {
+      setError(message(e));
+      throw e;
+    }
   }
   async function freeze() {
     if (
@@ -261,6 +321,8 @@ export default function EvaluationWorkspace() {
     )
       return;
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       setDetail(await evaluationApi.freeze(id));
       setNotice("Dataset version frozen.");
@@ -272,6 +334,8 @@ export default function EvaluationWorkspace() {
   }
   async function clone() {
     setBusy(true);
+    setError("");
+    setNotice("");
     try {
       const next = await evaluationApi.clone(id);
       router.push(`/evaluation/${next.dataset.id}`);
@@ -284,6 +348,7 @@ export default function EvaluationWorkspace() {
   async function calculateMetrics() {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       setMetricResult(
         await evaluationApi.metrics(
@@ -304,6 +369,7 @@ export default function EvaluationWorkspace() {
     if (!metricResult) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const selections = Object.entries(metricResult.snapshotSelections).map(
         ([evaluationQueryId, snapshotId]) => ({ evaluationQueryId, snapshotId }),
@@ -320,17 +386,19 @@ export default function EvaluationWorkspace() {
     }
   }
   async function openRun(runId: string) {
-    setBusy(true);
+    setViewingBusy(true);
+    setError("");
     try {
       setSelectedRun(await evaluationApi.runDetail(id, runId));
     } catch (e) {
       setError(message(e));
     } finally {
-      setBusy(false);
+      setViewingBusy(false);
     }
   }
   async function openTrace(traceId: string) {
-    setBusy(true);
+    setViewingBusy(true);
+    setError("");
     setStageDiagnosis(undefined);
     try {
       const trace = await evaluationApi.stageTrace(traceId);
@@ -340,7 +408,7 @@ export default function EvaluationWorkspace() {
     } catch (e) {
       setError(message(e));
     } finally {
-      setBusy(false);
+      setViewingBusy(false);
     }
   }
   async function compareRuns() {
@@ -373,6 +441,163 @@ export default function EvaluationWorkspace() {
         <AlertDescription>{error || "Dataset not found"}</AlertDescription>
       </Alert>
     );
+  const setupAndJudgeSection = (
+    <div className="space-y-6">
+      <FreezeReadiness readiness={detail.readiness} />
+      {!frozen && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Add operational queries</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-2 md:grid-cols-2">
+              {operational.map(q => {
+                const added = addedSourceIds.has(q.id);
+                return (
+                  <label key={q.id} className="flex items-start gap-2 rounded border p-3">
+                    <Checkbox
+                      checked={added || selectedOps.includes(q.id)}
+                      disabled={added}
+                      onCheckedChange={checked =>
+                        setSelectedOps(values =>
+                          checked ? [...values, q.id] : values.filter(id => id !== q.id),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{q.name}</strong>
+                      <span className="block text-xs text-muted-foreground">{q.query}</span>
+                      {added && <Badge variant="outline">Already added</Badge>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {operational.length === 0 && (
+              <p className="text-sm text-muted-foreground">No operational queries are available.</p>
+            )}
+            <Button onClick={addQueries} disabled={busy || selectedOps.length === 0}>
+              <Plus className="mr-2 h-4 w-4" />
+              Add selected queries
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle>Benchmark query and snapshot</CardTitle>
+          {detail.queries.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={selectLatestSnapshotsForAll}
+              disabled={busy}
+            >
+              {busy ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
+              Select latest snapshot for all queries
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-sm font-medium">Benchmark query</label>
+            <Select value={selectedQueryId} onValueChange={setSelectedQueryId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select benchmark query" />
+              </SelectTrigger>
+              <SelectContent>
+                {detail.queries.map(q => (
+                  <SelectItem key={q.id} value={q.id}>
+                    {q.name} · {q.category} · {q.filters.numResults} results ·{" "}
+                    {queryProgress[q.id]?.accepted ?? 0} accepted
+                    {queryProgress[q.id]?.conflicted
+                      ? ` · ${queryProgress[q.id].conflicted} conflicts`
+                      : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selectedQuery && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {selectedQuery.queryText}
+              </p>
+            )}
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium">Compatible snapshot</label>
+            <Select
+              value={selectedSnapshotId}
+              onValueChange={value => {
+                setSelectedSnapshotId(value);
+                if (selectedQuery)
+                  setMetricSelections(current => ({ ...current, [selectedQuery.id]: value }));
+              }}
+              disabled={!selectedQuery}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Select snapshot" />
+              </SelectTrigger>
+              <SelectContent>
+                {snapshots.map(s => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {new Date(s.timestamp).toLocaleString()} · {s.results.length} results ·{" "}
+                    {s.metadata.configHash ? "Verified" : "Compatibility not verifiable"}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selectedQuery && snapshots.length === 0 && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                No compatible snapshots. Known config mismatches are excluded.
+              </p>
+            )}
+            {frozen && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {Object.keys(metricSelections).length}/{detail.queries.length} quer
+                {detail.queries.length === 1 ? "y has" : "ies have"} a snapshot selected for
+                evaluation.
+              </p>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+      {selectedSnapshot && judgmentData && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">
+              {judgedDisplayed} judged · {selectedSnapshot.results.length - judgedDisplayed}{" "}
+              unjudged in displayed snapshot
+            </p>
+            <Button onClick={save} disabled={frozen || busy || Object.keys(drafts).length === 0}>
+              {busy ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="mr-2 h-4 w-4" />
+              )}
+              Save {Object.keys(drafts).length} judgment
+              {Object.keys(drafts).length === 1 ? "" : "s"}
+            </Button>
+          </div>
+          <JudgmentResultList
+            results={selectedSnapshot.results}
+            judgments={judgmentData.judgments}
+            drafts={drafts}
+            onDraft={(url, grade) => setDrafts(d => ({ ...d, [url]: grade }))}
+            disabled={Boolean(frozen) || busy}
+          />
+        </>
+      )}
+      {judgmentData && (
+        <ConflictReview
+          judgments={judgmentData.judgments}
+          disabled={Boolean(frozen) || busy}
+          onAdjudicate={adjudicate}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <Link
@@ -429,204 +654,101 @@ export default function EvaluationWorkspace() {
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       )}
-      <FreezeReadiness readiness={detail.readiness} />
-      {!frozen && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Add operational queries</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid gap-2 md:grid-cols-2">
-              {operational.map(q => {
-                const added = addedSourceIds.has(q.id);
-                return (
-                  <label key={q.id} className="flex items-start gap-2 rounded border p-3">
-                    <Checkbox
-                      checked={added || selectedOps.includes(q.id)}
-                      disabled={added}
-                      onCheckedChange={checked =>
-                        setSelectedOps(values =>
-                          checked ? [...values, q.id] : values.filter(id => id !== q.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <strong>{q.name}</strong>
-                      <span className="block text-xs text-muted-foreground">{q.query}</span>
-                      {added && <Badge variant="outline">Already added</Badge>}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            {operational.length === 0 && (
-              <p className="text-sm text-muted-foreground">No operational queries are available.</p>
+      {frozen ? (
+        <Tabs defaultValue="evaluate" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="setup">Setup &amp; Judge</TabsTrigger>
+            <TabsTrigger value="evaluate">
+              Evaluate &amp; Runs ({runHistory.length})
+            </TabsTrigger>
+            <TabsTrigger value="diagnostics">
+              Diagnostics
+              {hardNegatives?.candidateCount ? ` (${hardNegatives.candidateCount})` : ""}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="setup">{setupAndJudgeSection}</TabsContent>
+          <TabsContent value="evaluate" className="space-y-6">
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                <CardTitle>Run authoritative evaluation</CardTitle>
+                {detail.queries.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={selectLatestSnapshotsForAll}
+                    disabled={busy}
+                  >
+                    {busy ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : null}
+                    Select latest snapshot for all queries
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  Metrics use accepted judgments and explicit snapshots at cutoffs 5 and 10. Preview
+                  remains on demand; saving causes a fresh authoritative server calculation.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {Object.keys(metricSelections).length}/{detail.queries.length} quer
+                  {detail.queries.length === 1 ? "y" : "ies"} selected. Use{" "}
+                  <strong>Select latest snapshot for all queries</strong> above or pick per query in{" "}
+                  <strong>Setup &amp; Judge</strong>.
+                </p>
+                <Button
+                  onClick={calculateMetrics}
+                  disabled={busy || Object.keys(metricSelections).length === 0}
+                >
+                  <BarChart3 className="mr-2 h-4 w-4" />
+                  Run Evaluation for {Object.keys(metricSelections).length} quer
+                  {Object.keys(metricSelections).length === 1 ? "y" : "ies"}
+                </Button>
+              </CardContent>
+            </Card>
+            {metricResult && (
+              <>
+                <EvaluationMetricsPanel result={metricResult} />
+                <Button onClick={saveRun} disabled={busy}>
+                  <Save className="mr-2 h-4 w-4" />
+                  Save This Run
+                </Button>
+              </>
             )}
-            <Button onClick={addQueries} disabled={busy || selectedOps.length === 0}>
-              <Plus className="mr-2 h-4 w-4" />
-              Add selected queries
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-      <Card>
-        <CardHeader>
-          <CardTitle>Benchmark query and snapshot</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-sm font-medium">Benchmark query</label>
-            <Select value={selectedQueryId} onValueChange={setSelectedQueryId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select benchmark query" />
-              </SelectTrigger>
-              <SelectContent>
-                {detail.queries.map(q => (
-                  <SelectItem key={q.id} value={q.id}>
-                    {q.name} · {q.category} · {q.filters.numResults} results ·{" "}
-                    {queryProgress[q.id]?.accepted ?? 0} accepted
-                    {queryProgress[q.id]?.conflicted
-                      ? ` · ${queryProgress[q.id].conflicted} conflicts`
-                      : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {selectedQuery && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {selectedQuery.queryText}
-                <br />
-                Source: {selectedQuery.sourceQueryId}
-              </p>
+            <EvaluationHistory
+              runs={runHistory}
+              selected={selectedRun}
+              loading={viewingBusy}
+              onSelect={openRun}
+            />
+            {runHistory.length >= 2 && (
+              <EvaluationRunComparison
+                runs={runHistory}
+                beforeId={beforeRunId}
+                afterId={afterRunId}
+                onBefore={setBeforeRunId}
+                onAfter={setAfterRunId}
+                onCompare={compareRuns}
+                result={comparison}
+                queryLabels={queryLabels}
+                loading={busy}
+                error={comparisonError}
+              />
             )}
-          </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium">Compatible snapshot</label>
-            <Select
-              value={selectedSnapshotId}
-              onValueChange={value => {
-                setSelectedSnapshotId(value);
-                if (selectedQuery)
-                  setMetricSelections(current => ({ ...current, [selectedQuery.id]: value }));
-              }}
-              disabled={!selectedQuery}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="Select snapshot" />
-              </SelectTrigger>
-              <SelectContent>
-                {snapshots.map(s => (
-                  <SelectItem key={s.id} value={s.id}>
-                    {new Date(s.timestamp).toLocaleString()} · {s.results.length} results ·{" "}
-                    {s.metadata.configHash ? "Verified" : "Compatibility not verifiable"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {selectedQuery && snapshots.length === 0 && (
-              <p className="mt-2 text-sm text-muted-foreground">
-                No compatible snapshots. Known config mismatches are excluded.
-              </p>
+          </TabsContent>
+          <TabsContent value="diagnostics" className="space-y-6">
+            {hardNegatives && (
+              <HardNegativeAnalysis analysis={hardNegatives} queryLabels={queryLabels} />
             )}
-            {frozen && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                Select one explicit snapshot for each query you want to evaluate.{" "}
-                {Object.keys(metricSelections).length} selected.
-              </p>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-      {selectedSnapshot && judgmentData && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">
-              {judgedDisplayed} judged · {selectedSnapshot.results.length - judgedDisplayed}{" "}
-              unjudged in displayed snapshot
-            </p>
-            <Button onClick={save} disabled={frozen || busy || Object.keys(drafts).length === 0}>
-              {busy ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="mr-2 h-4 w-4" />
-              )}
-              Save {Object.keys(drafts).length} judgment
-              {Object.keys(drafts).length === 1 ? "" : "s"}
-            </Button>
-          </div>
-          <JudgmentResultList
-            results={selectedSnapshot.results}
-            judgments={judgmentData.judgments}
-            drafts={drafts}
-            onDraft={(url, grade) => setDrafts(d => ({ ...d, [url]: grade }))}
-            disabled={Boolean(frozen) || busy}
-          />
-          <ConflictReview
-            judgments={judgmentData.judgments}
-            disabled={Boolean(frozen) || busy}
-            onAdjudicate={adjudicate}
-          />
-        </>
-      )}
-      {frozen && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Run authoritative evaluation</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <p className="text-sm text-muted-foreground">
-              Metrics use accepted judgments and explicit snapshots at cutoffs 5 and 10. Preview
-              remains on demand; saving causes a fresh authoritative server calculation.
-            </p>
-            <Button
-              onClick={calculateMetrics}
-              disabled={busy || Object.keys(metricSelections).length === 0}
-            >
-              <BarChart3 className="mr-2 h-4 w-4" />
-              Run Evaluation for {Object.keys(metricSelections).length} quer
-              {Object.keys(metricSelections).length === 1 ? "y" : "ies"}
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-      {metricResult && (
-        <>
-          <EvaluationMetricsPanel result={metricResult} />
-          <Button onClick={saveRun} disabled={busy}>
-            <Save className="mr-2 h-4 w-4" />
-            Save This Run
-          </Button>
-        </>
-      )}
-      {frozen && (
-        <EvaluationHistory
-          runs={runHistory}
-          selected={selectedRun}
-          loading={busy}
-          onSelect={openRun}
-        />
-      )}
-      {frozen && hardNegatives && <HardNegativeAnalysis analysis={hardNegatives} />}
-      {frozen && (
-        <StageTraceInspector
-          traces={stageTraces}
-          trace={selectedTrace}
-          diagnosis={stageDiagnosis}
-          onOpen={openTrace}
-        />
-      )}
-      {frozen && runHistory.length >= 2 && (
-        <EvaluationRunComparison
-          runs={runHistory}
-          beforeId={beforeRunId}
-          afterId={afterRunId}
-          onBefore={setBeforeRunId}
-          onAfter={setAfterRunId}
-          onCompare={compareRuns}
-          result={comparison}
-          loading={busy}
-          error={comparisonError}
-        />
+            <StageTraceInspector
+              traces={stageTraces}
+              trace={selectedTrace}
+              diagnosis={stageDiagnosis}
+              onOpen={openTrace}
+            />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        setupAndJudgeSection
       )}
     </div>
   );

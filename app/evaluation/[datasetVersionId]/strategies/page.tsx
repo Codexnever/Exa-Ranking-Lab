@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { evaluationApi } from "@/lib/evaluation-api";
 import { StrategyLab } from "@/components/evaluation/StrategyLab";
 import type {
@@ -18,8 +19,9 @@ export default function StrategyLabPage() {
     [strategies, setStrategies] = useState<EvaluationStrategy[]>([]),
     [executions, setExecutions] = useState<StrategyExecution[]>([]),
     [benchmark, setBenchmark] = useState<StrategyBenchmark>(),
-    [loadError, setLoadError] = useState(""),   // renamed — only set by refresh()
-    [loading, setLoading] = useState(true);
+    [loadError, setLoadError] = useState(""),
+    [loading, setLoading] = useState(true),
+    [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     const [d, s, e] = await Promise.all([
@@ -34,51 +36,79 @@ export default function StrategyLabPage() {
 
   useEffect(() => {
     refresh()
-      .catch(e => setLoadError(e.message))
+      .catch(e => setLoadError(e instanceof Error ? e.message : "Failed to load Strategy Lab"))
       .finally(() => setLoading(false));
   }, [refresh]);
 
+  const handleLoadSnapshots = useCallback(
+    (sourceQueryId: string) => evaluationApi.snapshots(sourceQueryId),
+    [],
+  );
+  const handleWeaviateSearch = useCallback(
+    (evaluationQueryId: string, limit: number) =>
+      evaluationApi.weaviateSearch(datasetVersionId, evaluationQueryId, limit),
+    [datasetVersionId],
+  );
+
   if (loadError)
     return (
-      <Alert variant="destructive">
-        <AlertDescription>{loadError}</AlertDescription>
-      </Alert>
+      <div className="space-y-4">
+        <Link
+          href={`/evaluation/${datasetVersionId}`}
+          className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="mr-1 h-4 w-4" />
+          Evaluation workspace
+        </Link>
+        <Alert variant="destructive">
+          <AlertDescription>{loadError}</AlertDescription>
+        </Alert>
+      </div>
     );
   if (!detail) return <p>{loading ? "Loading Strategy Lab…" : "Dataset unavailable"}</p>;
 
   return (
     <div className="space-y-4">
-      <Link href={`/evaluation/${datasetVersionId}`}>← Evaluation workspace</Link>
+      <Link
+        href={`/evaluation/${datasetVersionId}`}
+        className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="mr-1 h-4 w-4" />
+        Evaluation workspace
+      </Link>
       <StrategyLab
         strategies={strategies}
         queries={detail.queries}
         executions={executions}
         benchmark={benchmark}
-        loading={loading}
+        frozen={detail.dataset.status === "frozen"}
+        loading={busy}
+        onLoadSnapshots={handleLoadSnapshots}
+        onWeaviateSearch={handleWeaviateSearch}
         onCreate={async input => {
-          setLoading(true);
+          setBusy(true);
           try {
             await evaluationApi.createStrategy(input);
             await refresh();
           } finally {
-            setLoading(false);
+            setBusy(false);
           }
         }}
         onCreateExecution={async input => {
-          setLoading(true);
+          setBusy(true);
           try {
             await evaluationApi.createStrategyExecution(datasetVersionId, input);
             await refresh();
           } finally {
-            setLoading(false);
+            setBusy(false);
           }
         }}
         onBenchmark={async input => {
-          setLoading(true);
+          setBusy(true);
           try {
             setBenchmark(await evaluationApi.runStrategyBenchmark(datasetVersionId, input));
           } finally {
-            setLoading(false);
+            setBusy(false);
           }
         }}
       />
