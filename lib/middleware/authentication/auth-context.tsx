@@ -12,9 +12,22 @@ import { toast } from "sonner";
 import type { AuthContextType } from "@/types/type";
 import { useRouter } from "next/navigation";
 import type { Models } from "appwrite";
-import { login, register, logout } from "@/app/server/appwrite/appwrite";
+import { account, login, register, logout } from "@/app/server/appwrite/appwrite";
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function getSafeReturnTo(raw: string | null): string {
+  if (!raw) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/";
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return "/";
+  try {
+    const resolved = new URL(raw, window.location.origin);
+    if (resolved.origin !== window.location.origin) return "/";
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch {
+    return "/";
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<Models.User<Models.Preferences> | null>(null);
@@ -69,13 +82,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
 
+    const refreshJwtCookie = async (): Promise<Models.User<Models.Preferences> | null> => {
+      try {
+        const jwtRes = await account.createJWT();
+        if (!jwtRes?.jwt) return null;
+        const cookieRes = await fetch("/api/set-cookie", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ jwt: jwtRes.jwt }),
+        });
+        if (!cookieRes.ok) return null;
+        return await fetchUser();
+      } catch {
+        return null;
+      }
+    };
+
     const interval = setInterval(async () => {
       console.log("[Auth] Auto-refreshing JWT...");
-      const refreshed = await fetchUser();
+      const refreshed = await refreshJwtCookie();
 
       if (!refreshed) {
         console.warn("[Auth] JWT refresh failed — logging out");
         toast.error("Session expired. Please login again.");
+        await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
         await logout().catch(() => {});
         setUser(null);
         startTransition(() => {
@@ -104,8 +135,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       toast.success("Logged in!");
 
-      const returnTo =
-        new URLSearchParams(window.location.search).get("returnTo") || "/";
+      const returnTo = getSafeReturnTo(
+        new URLSearchParams(window.location.search).get("returnTo")
+      );
 
       // startTransition defers navigation until React has committed the auth state update
       startTransition(() => {
@@ -132,8 +164,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error("Session not established after registration");
       }
 
-      const returnTo =
-        new URLSearchParams(window.location.search).get("returnTo") || "/";
+      const returnTo = getSafeReturnTo(
+        new URLSearchParams(window.location.search).get("returnTo")
+      );
 
       startTransition(() => {
         router.replace(returnTo);
@@ -151,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logoutFn = async () => {
     setLoading(true);
     try {
+      await fetch("/api/logout", { method: "POST", credentials: "include" }).catch(() => {});
       await logout();
       setUser(null);
       localStorage.removeItem("scheduler-status");

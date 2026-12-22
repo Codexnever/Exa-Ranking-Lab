@@ -42,9 +42,10 @@ import {
 } from "./evaluation-input-validation"
 
 import {
-  sha256,
   splitPayload,
 } from "./evaluation-payload-codec"
+
+import { sha256 } from "@/utils/hashing"
 
 export interface DatasetListOptions {
   status?: EvaluationDatasetStatus

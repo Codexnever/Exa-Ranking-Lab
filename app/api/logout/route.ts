@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 
 export async function POST() {
-  // Use NextResponse to delete the cookie
   const response = NextResponse.json({ success: true });
-  response.cookies.delete("appwrite_jwt");
+  response.cookies.set({
+    name: "appwrite_jwt",
+    value: "",
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    sameSite: "strict",
+    maxAge: 0,
+  });
   return response;
 }

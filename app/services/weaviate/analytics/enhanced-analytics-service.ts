@@ -5,7 +5,6 @@ import type { ContentCoherenceResult, SemanticStabilityResult } from "@/types/ty
 import type { WeaviateService } from "../weaviate-service"
 import {
   calculateUMassCoherence,
-  // ✅ Import with alias to avoid shadowing by the private method below
   calculateSemanticStability as calcSemanticStability,
   calculateStandardDeviation,
 } from "@/app/services/appwrite/analytics-calculations"

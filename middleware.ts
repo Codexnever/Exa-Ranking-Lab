@@ -4,8 +4,6 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const jwt = request.cookies.get("appwrite_jwt")?.value;
 
-  const isAuthPage = pathname.startsWith("/auth");
-
   //  1. Handle bots — early exit
   const ua = userAgent(request);
   if (ua.isBot) {
@@ -20,21 +18,20 @@ export async function middleware(request: NextRequest) {
     isBot: ua.isBot,
   };
 
-  const response = NextResponse.next();
-  response.headers.set("x-real-ip", request.headers.get("x-forwarded-for") || "unknown");
-  response.headers.set("x-user-agent", JSON.stringify(userAgentInfo));
+  // Forward metadata on request headers (not response headers)
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-real-ip", request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  requestHeaders.set("x-user-agent", JSON.stringify(userAgentInfo));
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
 
-  //  2. Allow auth pages freely
-  if (isAuthPage) return response;
-
-  //  3. No JWT → redirect to /auth
+  //  2. No JWT → redirect to /auth
   if (!jwt) {
     const loginUrl = new URL("/auth", request.url);
     loginUrl.searchParams.set("returnTo", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  //  4. Verify session using server route
+  //  3. Verify session using server route
   try {
     const origin = request.nextUrl.origin;
 
@@ -42,6 +39,7 @@ export async function middleware(request: NextRequest) {
       headers: {
         cookie: request.headers.get("cookie") || "",
       },
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (!verifyRes.ok) {
@@ -50,7 +48,7 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
   } catch (err) {
-    console.error("[middleware] JWT verify failed:", err);
+    console.error("[middleware] JWT verify failed:", err instanceof Error ? err.message : "Unknown error");
     const loginUrl = new URL("/auth", request.url);
     loginUrl.searchParams.set("returnTo", pathname);
     return NextResponse.redirect(loginUrl);
@@ -60,7 +58,7 @@ export async function middleware(request: NextRequest) {
 }
 export const config = {
   matcher: [
-    // Only run middleware on real pages (not API, auth, _next, etc.)
-    "/((?!api|_next|auth|favicon.ico|.*\\..*).*)",
+    // Only run middleware on real pages (not API, auth, _next, static files)
+    "/((?!api(?:/|$)|_next(?:/|$)|auth(?:/|$)|favicon\\.ico$|.*\\..*).*)",
   ],
 };

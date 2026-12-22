@@ -49,7 +49,8 @@ The system does not combine these signals into a synthetic score or make unsuppo
 Drift analysis keeps three concepts separate:
 
 * **Document identity:** which document is being compared across snapshots. Drift matching uses the shared canonical document identity policy, so URL variants such as tracking parameters, fragments, host/protocol normalization, and trailing-slash differences do not automatically appear as new or dropped documents.
-* **Content identity:** what observed result representation was present at the time. When a stored `contentHash` is unavailable, the Lab derives one consistently from the result's title, snippet, bounded full text, and URL.
+* **Content identity:** what observed result representation was present at the time. When a stored `contentHash` is unavailable, the Lab derives one consistently from the result's title
+, bounded full text, and URL.
 * **Position:** where the document appeared in the ranking. Position changes are measured independently from document and content identity.
 
 This separation prevents URL formatting differences from being mistaken for document turnover while preserving the distinction between a document moving, its observed content changing, and a document entering or leaving the result set.

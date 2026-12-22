@@ -33,6 +33,11 @@ const rateLimitMap = new Map<string, RateLimitEntry>()
 
 function checkRateLimit(key: string): boolean {
   const now  = Date.now()
+  if (rateLimitMap.size >= 1_000) {
+    for (const [entryKey, entry] of rateLimitMap.entries()) {
+      if (now > entry.resetTime) rateLimitMap.delete(entryKey)
+    }
+  }
   const slot = rateLimitMap.get(key)
 
   //  Prune expired entry inline — prevents unbounded memory growth

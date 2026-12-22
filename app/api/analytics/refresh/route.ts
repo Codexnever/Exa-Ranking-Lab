@@ -1,17 +1,17 @@
 // app/api/analytics/refresh/route.ts
 import { NextRequest, NextResponse } from "next/server"
-import { getCurrentUser } from "@/lib/middleware/authentication/auth"
+import { Query } from "node-appwrite"
 import { databaseService } from "@/app/services/database/database-service"
 import { ExaClient } from "@/app/server/exa/exa-client"
-import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite"
-import { Query } from "appwrite"
-import { createHash } from "crypto"
-import type { SearchResult } from "@/types/type"
+import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
+import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
+import { computeContentHash } from "@/utils/content-identity"
+import type { SearchResult, SecurityContext } from "@/types/type"
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const BATCH_SIZE       = 3    // concurrent Exa calls per batch
-const MAX_QUERY_IDS    = 50   // cap on explicit queryIds to prevent abuse
-const RATE_LIMIT_MS    = 5 * 60 * 1000  // 5 minutes between full refreshes per user
+const BATCH_SIZE = 3    // concurrent Exa calls per batch
+const MAX_QUERY_IDS = 50   // cap on explicit queryIds to prevent abuse
+const RATE_LIMIT_MS = 5 * 60 * 1000  // 5 minutes between full refreshes per user
 
 // ─── Per-user rate limiting (in-process best-effort) ─────────────────────────
 //   In-process Map — does not deduplicate across serverless instances.
@@ -31,10 +31,9 @@ function mapContentType(raw: string | undefined): SearchResult["contentType"] {
 
 // ─── POST /api/analytics/refresh ─────────────────────────────────────────────
 
-export async function POST(request: NextRequest) {
+async function postAnalyticsRefreshHandler(request: NextRequest, context: SecurityContext) {
   try {
-    const user = await getCurrentUser()
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    const user = context.user
 
     // ── Rate limiting ───────────────────────────────────────────────────────
     const last = lastRefresh.get(user.$id) ?? 0
@@ -60,14 +59,14 @@ export async function POST(request: NextRequest) {
     } catch { /* no body or bad JSON — all fields optional */ }
 
     //  Validate queryIds — must be array of strings, capped at MAX_QUERY_IDS
-    const rawIds       = body.queryIds
+    const rawIds = body.queryIds
     const includeInactive = body.includeInactive === true  // ✅ strict boolean, not truthy
 
     const explicitIds: string[] | null =
       Array.isArray(rawIds)
         ? rawIds
-            .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
-            .slice(0, MAX_QUERY_IDS)
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+          .slice(0, MAX_QUERY_IDS)
         : null
 
     // ── Fetch API key ───────────────────────────────────────────────────────
@@ -115,8 +114,8 @@ export async function POST(request: NextRequest) {
 
     // ── Execute in batches ──────────────────────────────────────────────────
     const exaClient = new ExaClient(apiKey)
-    const results:  any[] = []
-    const errors:   any[] = []
+    const results: any[] = []
+    const errors: any[] = []
 
     for (let i = 0; i < queries.length; i += BATCH_SIZE) {
       const batch = queries.slice(i, i + BATCH_SIZE)
@@ -128,59 +127,63 @@ export async function POST(request: NextRequest) {
           console.log(`[AnalyticsRefresh] Query: ${query.id} "${query.query}"`)
 
           const exaResults = await exaClient.search({
-            query:          query.query,
-            category:       query.category,
+            query: query.query,
+            category: query.category,
             includeDomains: query.filters?.includeDomains,
             excludeDomains: query.filters?.excludeDomains,
-            startDate:      query.filters?.startDate,
-            endDate:        query.filters?.endDate,
-            numResults:     query.filters?.numResults ?? 50,
+            startDate: query.filters?.startDate,
+            endDate: query.filters?.endDate,
+            numResults: query.filters?.numResults ?? 50,
           })
 
 
           //  Spread first, explicit fields last — position/id never overridden
           const mappedResults: SearchResult[] = (exaResults?.results ?? []).map(
             (r: any, idx: number) => {
-              const title   = r.title   ?? ""
+              const title = r.title ?? ""
               const snippet = r.snippet ?? r.summary ?? ""
-              const url     = r.url     ?? ""
-              const fulltext = r.text    ?? r.fullText ?? ""
+              const url = r.url ?? ""
+              const fulltext = r.text ?? r.fullText ?? ""
 
               let domain = r.domain ?? ""
               if (!domain && url) {
                 try { domain = new URL(url).hostname } catch { /* malformed */ }
               }
 
-              const contentHash = createHash("sha256").update(`${title}|${fulltext.slice(0, 5000)}|${url}`, "utf8")
-                .digest("hex")
+              const contentHash = computeContentHash({
+                ...r,
+                title,
+                url,
+                fullText: fulltext,
+              } as SearchResult)
 
               return {
                 ...r,
-                id:          r.id ?? `${query.id}_${idx}`,
-                position:    idx + 1,
+                id: r.id ?? `${query.id}_${idx}`,
+                position: idx + 1,
                 domain,
                 contentType: mapContentType(r.type),
                 title,
                 snippet,
                 url,
                 contentHash,
-                timestamp:   new Date(),
-                score:       typeof r.score === "number" ? r.score : 0,
+                timestamp: new Date(),
+                score: typeof r.score === "number" ? r.score : 0,
               } as SearchResult
             }
           )
-    const { responseTime } = exaResults
+          const { responseTime } = exaResults
 
           const snapshot = await databaseService.snapshotService.createSnapshot({
-            queryId:  query.id,
-            userId:   user.$id,
-            results:  mappedResults,
+            queryId: query.id,
+            userId: user.$id,
+            results: mappedResults,
             metadata: {
-              totalResults:  mappedResults.length,
+              totalResults: mappedResults.length,
               responseTime: responseTime,
-              executedAt:    new Date().toISOString(),
+              executedAt: new Date().toISOString(),
               executionType: "manual",
-              source:        "analytics_refresh_api",
+              source: "analytics_refresh_api",
             },
             timestamp: new Date(),
           })
@@ -188,12 +191,12 @@ export async function POST(request: NextRequest) {
           console.log(`[AnalyticsRefresh] Snapshot created: ${snapshot.id} (${mappedResults.length} results)`)
 
           return {
-            queryId:      query.id,
-            queryName:    query.name,
-            snapshotId:   snapshot.id,
+            queryId: query.id,
+            queryName: query.name,
+            snapshotId: snapshot.id,
             resultsCount: mappedResults.length,
             responseTime: responseTime,
-            success:      true,
+            success: true,
           }
         })
       )
@@ -206,7 +209,7 @@ export async function POST(request: NextRequest) {
           //  Log full error server-side; return sanitized message to client
           console.error(`[AnalyticsRefresh] Query ${q.id} failed:`, r.reason)
           errors.push({
-            queryId:   q.id,
+            queryId: q.id,
             queryName: q.name,
             // Expose only user-actionable Exa errors; hide internal details
             error: r.reason instanceof Error && r.reason.message.includes("Exa")
@@ -220,13 +223,13 @@ export async function POST(request: NextRequest) {
     console.log(`[AnalyticsRefresh] Done: ${results.length} ok, ${errors.length} failed`)
 
     return NextResponse.json({
-      success:    true,
-      executed:   queries.length,
+      success: true,
+      executed: queries.length,
       successful: results.length,
-      failed:     errors.length,
-      snapshots:  results,
-      errors:     errors.length > 0 ? errors : undefined,
-      timestamp:  new Date().toISOString(),
+      failed: errors.length,
+      snapshots: results,
+      errors: errors.length > 0 ? errors : undefined,
+      timestamp: new Date().toISOString(),
     })
 
   } catch (err) {
@@ -238,3 +241,8 @@ export async function POST(request: NextRequest) {
     )
   }
 }
+
+export const POST = withEnhancedSecurity(postAnalyticsRefreshHandler, {
+  allowedMethods: ["POST"],
+  logAttempts: true,
+})

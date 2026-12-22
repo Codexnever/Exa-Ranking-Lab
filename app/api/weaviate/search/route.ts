@@ -21,6 +21,7 @@ const MAX_LIMIT         = 100
 const DEFAULT_THRESHOLD = 0.7
 const MIN_THRESHOLD     = 0.0
 const MAX_THRESHOLD     = 1.0
+const MAX_QUERY_LENGTH  = 500
 
 // ─── GET /api/weaviate/search ─────────────────────────────────────────────────
 
@@ -39,21 +40,29 @@ export async function GET(request: NextRequest) {
         { status: 400 }
       )
     }
+    if (query.length > MAX_QUERY_LENGTH) {
+      return NextResponse.json(
+        { error: `Query parameter 'q' must be at most ${MAX_QUERY_LENGTH} characters` },
+        { status: 400 }
+      )
+    }
 
-    //  limit — NaN-safe, clamped
-    const rawLimit = Number(searchParams.get("limit"))
-    const limit    = isNaN(rawLimit) || rawLimit < 1
+    //  limit — null/empty-safe, NaN-safe, clamped
+    const limitParam = searchParams.get("limit")?.trim()
+    const rawLimit = limitParam ? Number(limitParam) : Number.NaN
+    const limit = !Number.isFinite(rawLimit) || rawLimit < 1
       ? DEFAULT_LIMIT
-      : Math.min(rawLimit, MAX_LIMIT)
+      : Math.min(Math.floor(rawLimit), MAX_LIMIT)
 
-    //  threshold — NaN-safe, clamped to [0, 1]
-    const rawThreshold = Number(searchParams.get("threshold"))
-    const threshold    = isNaN(rawThreshold)
+    //  threshold — null/empty-safe, NaN-safe, clamped to [0, 1]
+    const thresholdParam = searchParams.get("threshold")?.trim()
+    const rawThreshold = thresholdParam ? Number(thresholdParam) : Number.NaN
+    const threshold = !Number.isFinite(rawThreshold)
       ? DEFAULT_THRESHOLD
       : Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, rawThreshold))
 
     console.log(
-      `[WeaviateSearch] user=${user.$id}, q="${query}", limit=${limit}, threshold=${threshold}`
+      `[WeaviateSearch] user=${user.$id}, qLen=${query.length}, limit=${limit}, threshold=${threshold}`
     )
 
     //  Singleton — userId always from auth session

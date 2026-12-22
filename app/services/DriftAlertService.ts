@@ -39,16 +39,34 @@ const DEFAULT_CONFIG: AlertConfig = {
   emailEnabled:      true,
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+}
+
+function getAppBaseUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_APP_URL ?? process.env.APP_URL ?? ""
+  try {
+    return raw ? new URL(raw).origin : ""
+  } catch {
+    return ""
+  }
+}
+
 export function detectDriftThresholdCrossings(
   results: DriftAnalysisResult[],
   config: Pick<AlertConfig, "highThreshold" | "criticalThreshold"> = DEFAULT_CONFIG,
+  userId = "",
 ): DriftAlert[] {
   const alerts: DriftAlert[] = []
   for (const result of results) {
+    if (!result.driftTimeline || result.driftTimeline.length < 2) continue
     const current = result.latestDrift ?? 0
-    const previous = result.driftTimeline?.length >= 2
-      ? result.driftTimeline[result.driftTimeline.length - 2]?.driftScore ?? 0
-      : 0
+    const previous = result.driftTimeline[result.driftTimeline.length - 2]?.driftScore ?? 0
     const driftType = current >= config.criticalThreshold && previous < config.criticalThreshold
       ? "critical"
       : current >= config.highThreshold && previous < config.highThreshold
@@ -56,7 +74,7 @@ export function detectDriftThresholdCrossings(
         : null
     if (!driftType) continue
     alerts.push({
-      userId: result.queryId,
+      userId,
       queryId: result.queryId,
       queryName: result.queryName,
       driftScore: current,
@@ -85,7 +103,7 @@ export class DriftAlertService {
     userId:  string,
     results: DriftAnalysisResult[]
   ): Promise<{ alertsFired: number; errors: string[] }> {
-    const alerts = this.detectThresholdCrossings(results)
+    const alerts = detectDriftThresholdCrossings(results, this.config, userId)
     const errors: string[] = []
     let alertsFired = 0
 
@@ -212,6 +230,7 @@ export class DriftAlertService {
         "Content-Type":  "application/json",
         "Authorization": `Bearer ${resendKey}`,
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         from:    sender,
         to:      [userEmail],
@@ -232,7 +251,7 @@ export class DriftAlertService {
     const rows = (alerts: DriftAlert[], color: string) =>
       alerts.map(a => `
         <tr>
-          <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0">${a.queryName}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0">${escapeHtml(a.queryName)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:${color};font-weight:bold">${a.driftScore.toFixed(1)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#666">+${a.driftTimeline.change.toFixed(1)} since last snapshot</td>
         </tr>
@@ -268,7 +287,7 @@ export class DriftAlertService {
         ` : ""}
         
         <div style="margin-top:24px;padding:16px;background:#f8fafc;border-radius:8px">
-          <a href="${process.env.NEXT_PUBLIC_APP_URL}/drift" 
+          <a href="${escapeHtml(getAppBaseUrl() ? `${getAppBaseUrl()}/drift` : "/drift")}" 
              style="background:#2563eb;color:white;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:bold">
             View Drift Radar →
           </a>
@@ -276,7 +295,7 @@ export class DriftAlertService {
         
         <p style="color:#94a3b8;font-size:12px;margin-top:24px">
           You're receiving this because you have drift alerts enabled.<br>
-          Manage alert settings at ${process.env.NEXT_PUBLIC_APP_URL}/settings
+          Manage alert settings at ${escapeHtml(getAppBaseUrl() ? `${getAppBaseUrl()}/settings` : "/settings")}
         </p>
       </div>
     `
@@ -290,6 +309,7 @@ export class DriftAlertService {
     const res = await fetch(this.config.webhookUrl, {
       method:  "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         event:     "drift_threshold_crossed",
         userId,
@@ -343,11 +363,11 @@ export class DriftAlertService {
 
   private async getUserEmail(userId: string): Promise<string | null> {
     try {
-      const { databases } = await import("@/app/server/appwrite/appwrite-server")
+      const { databases, DATABASE_ID, COLLECTIONS } = await import("@/app/server/appwrite/appwrite-server")
       const { Query }     = await import("node-appwrite")
       const result = await databases.listDocuments(
-        process.env.NEXT_PUBLIC_APPWRITE_DATABASE_ID!,
-        process.env.COLLECTION_USERS!,
+        DATABASE_ID,
+        COLLECTIONS.USERS,
         [Query.equal("userId", userId), Query.limit(1)]
       )
       return result.documents[0]?.email ?? null

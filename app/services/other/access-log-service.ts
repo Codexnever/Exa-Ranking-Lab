@@ -1,5 +1,5 @@
 // AccessLogService handles all access log operations
-import { ID } from "appwrite"
+import { ID } from "node-appwrite"
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
 import { loadFromStorage, saveToStorage } from "../../../utils/db-utils"
 

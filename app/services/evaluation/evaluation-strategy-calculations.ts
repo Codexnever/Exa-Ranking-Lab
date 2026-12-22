@@ -1,4 +1,5 @@
-import { createHash } from "crypto"
+//evalution-stratage-calculation.ts
+import { sha256 } from "@/utils/hashing"
 
 import type {
   StrategyBenchmarkResult,
@@ -102,15 +103,11 @@ export function strategyConfigHash(
     typeof canonicalStrategyConfiguration
   >[0],
 ) {
-  return createHash("sha256")
-    .update(
-      JSON.stringify(
-        canonicalStrategyConfiguration(
-          input,
-        ),
-      ),
-    )
-    .digest("hex")
+  return sha256(
+  JSON.stringify(
+    canonicalStrategyConfiguration(input),
+  ),
+)
 }
 
 /**

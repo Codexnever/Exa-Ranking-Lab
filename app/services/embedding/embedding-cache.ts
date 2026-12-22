@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto"
 import { Redis } from "@upstash/redis"
-
+import { sha256 } from "@/utils/hashing"
 export type EmbeddingProvider = "gemini" | "openai"
 
 export interface EmbeddingCacheNamespace {
@@ -67,7 +66,7 @@ function debugCacheEvent(
   extra: Record<string, unknown> = {},
 ): void {
   if (!debugEnabled()) return
-  const identityHash = createHash("sha256").update(request.identity, "utf8").digest("hex")
+  const identityHash = sha256(request.identity)
   console.info(`[EmbeddingCache] ${event}`, {
     keyFingerprint: key.slice("embedding:v1:".length, "embedding:v1:".length + 12),
     provider: request.namespace.provider,
@@ -141,7 +140,7 @@ export function createEmbeddingCacheKey(request: EmbeddingCacheRequest): string 
     identity,
   })
 
-  return `embedding:v1:${createHash("sha256").update(material, "utf8").digest("hex")}`
+  return `embedding:v1:${sha256(material)}`
 }
 
 export function encodeCachedEmbedding(

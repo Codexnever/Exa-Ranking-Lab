@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
+import { timingSafeEqual } from "crypto"
 import { Query } from "node-appwrite"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import type { QueryConfig, SearchResult } from "@/types/type"
@@ -83,7 +84,7 @@ function isAuthorized(request: NextRequest): boolean {
     console.error("[Cron] ❌ No Authorization header in request")
     return false
   }
-  const matches = authHeader === `Bearer ${secret}`
+  const expected = Buffer.from(`Bearer ${secret}`, "utf8"); const received = Buffer.from(authHeader, "utf8"); const matches = expected.length === received.length && timingSafeEqual(expected, received)
   if (!matches) {
     console.error("[Cron] ❌ Authorization header does not match CRON_SECRET")
   }
@@ -225,10 +226,10 @@ async function handler(request: NextRequest) {
   console.log(`\n${"=".repeat(60)}`)
   console.log(`[Cron] 🚀 Route hit — runId=${runId}`)
   console.log(`[Cron] Method: ${request.method}`)
-  console.log(`[Cron] URL: ${request.url}`)
+  console.log(`[Cron] URL path: ${request.nextUrl.pathname}`)
   console.log(`[Cron] Time: ${new Date().toISOString()}`)
-  console.log(`[Cron] Has Authorization header: ${!!request.headers.get("authorization")}`)
-  console.log(`[Cron] CRON_SECRET set: ${!!process.env.CRON_SECRET}`)
+  console.log(`[Cron] Auth header present: ${Boolean(request.headers.get("authorization"))}`)
+  // (CRON_SECRET presence intentionally not logged)
   console.log(`[Cron] NODE_ENV: ${process.env.NODE_ENV}`)
   console.log(`${"=".repeat(60)}\n`)
 

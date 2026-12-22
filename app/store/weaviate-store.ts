@@ -80,6 +80,7 @@ interface WeaviateState {
   vectorsAvailable: boolean | null;
   analyticsCache: Record<string, CachedAnalytics>;
   lastAnalyticsRefresh: number | null;
+  hasAnalyticsData?: number | boolean;  
 }
 
 interface WeaviateActions {
@@ -396,7 +397,7 @@ export const useWeaviateStore = create<WeaviateStore>()(
 
           // Update state with successful data
           const totalVectors = processedInsights.weaviateMetrics?.totalVectors || 0;
-          const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.length > 0;
+const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.length > 0;
 
           if (requestSequence !== semanticAnalyticsRequestSequence) {
             return {
@@ -408,22 +409,23 @@ export const useWeaviateStore = create<WeaviateStore>()(
           }
 
           set({
-            semanticInsights: processedInsights,
-            enhancedMetrics: processedMetrics,
-            analyticsData: {
-              ...responseData,
-              semanticInsights: processedInsights,
-              enhancedMetrics: processedMetrics,
-            } as EnhancedAnalyticsData,
-            vectorsAvailable: totalVectors > 0,
-            isLoading: false,
-            error: null,
-            isConnected: hasValidData,
-            connectionStatus: hasValidData ? 'connected' : 'disconnected',
-            lastSyncTime: Date.now(),
-            lastAnalyticsRefresh: Date.now(),
-            lastSuccessfulOperation: Date.now()
-          });
+  semanticInsights: processedInsights,
+  enhancedMetrics: processedMetrics,
+  analyticsData: {
+    ...responseData,
+    semanticInsights: processedInsights,
+    enhancedMetrics: processedMetrics,
+  } as EnhancedAnalyticsData,
+  vectorsAvailable: totalVectors > 0,
+  isLoading: false,
+  error: null,
+  isConnected: true,                                          // ← we got a valid response; connection is fine
+  connectionStatus: 'connected',                               // ← same reasoning
+  hasAnalyticsData: hasValidData,                               // ← new field, if you want to surface this distinctly in UI
+  lastSyncTime: Date.now(),
+  lastAnalyticsRefresh: Date.now(),
+  lastSuccessfulOperation: Date.now()
+});
 
           // Record successful operation
           get().recordOperation(operationType, true);
@@ -537,17 +539,17 @@ export const useWeaviateStore = create<WeaviateStore>()(
 
           // Update state with sync results
           set(state => ({
-            isLoading: false,
-            error: null,
-            lastSyncTime: Date.now(),
-            vectorsAvailable: syncStats.synced > 0,
-            connectionStatus: syncStats.synced > 0 ? 'connected' : 'disconnected',
-            isConnected: syncStats.synced > 0,
-            lastSyncStats: {
-              ...state.lastSyncStats,
-              queries: syncStats
-            }
-          }));
+  isLoading: false,
+  error: null,
+  lastSyncTime: Date.now(),
+  vectorsAvailable: syncStats.synced > 0,
+  connectionStatus: 'connected',        // ← we're inside the success branch; connection worked
+  isConnected: true,                    // ← same
+  lastSyncStats: {
+    ...state.lastSyncStats,
+    queries: syncStats
+  }
+}));
 
           // Clear analytics cache after sync
           set({ analyticsCache: {} });
@@ -612,8 +614,8 @@ export const useWeaviateStore = create<WeaviateStore>()(
             lastSyncTime: Date.now(),
             error: null,
             vectorsAvailable: syncedCount > 0,
-            connectionStatus: syncedCount > 0 ? 'connected' : 'disconnected',
-            isConnected: syncedCount > 0,
+             connectionStatus: 'connected',        // ← same reasoning
+  isConnected: true, 
             analyticsCache: {}, // Clear cache after sync
             lastSyncStats: {
               ...state.lastSyncStats,
@@ -878,52 +880,65 @@ export const useWeaviateStore = create<WeaviateStore>()(
       },
 
       processAdvancedAnalytics: async (userId, options = {}) => {
-        const operationType = 'advanced-analytics';
-        set({ isLoading: true, error: null });
+  const operationType = 'advanced-analytics';
+  set({ isLoading: true, error: null });
 
-        try {
-          console.log(`[WeaviateStore] Processing advanced analytics for user: ${userId}`);
+  try {
+    console.log(`[WeaviateStore] Processing advanced analytics for user: ${userId}`);
 
-          const promises = [];
+    const promises = [];
 
-          if (options.includeContentCoherence) {
-            promises.push(get().calculateContentCoherence(userId, options.documents || []));
-          }
+    if (options.includeContentCoherence) {
+      promises.push(get().calculateContentCoherence(userId, options.documents || []));
+    }
+    if (options.includeSemanticStability) {
+      promises.push(get().calculateSemanticStability(userId, options.timeSeriesData || []));
+    }
+    if (options.validatePredictions) {
+      promises.push(get().validatePredictionAccuracy(userId));
+    }
+    if (options.assessDataQuality) {
+      promises.push(get().assessDataQuality(userId));
+    }
 
-          if (options.includeSemanticStability) {
-            promises.push(get().calculateSemanticStability(userId, options.timeSeriesData || []));
-          }
+    const settled = await Promise.allSettled(promises);   // ← capture results
+    const failed = settled.filter(r => r.status === 'rejected') as PromiseRejectedResult[];
 
-          if (options.validatePredictions) {
-            promises.push(get().validatePredictionAccuracy(userId));
-          }
+    if (failed.length > 0) {
+      failed.forEach(f =>
+        console.error('[WeaviateStore] Advanced analytics sub-operation failed:', f.reason)
+      );
+    }
 
-          if (options.assessDataQuality) {
-            promises.push(get().assessDataQuality(userId));
-          }
+    set({
+      isLoading: false,
+      analyticsCache: {}
+    });
 
-          await Promise.allSettled(promises);
+    // Only report success if every requested sub-operation actually succeeded.
+    const allSucceeded = promises.length > 0 && failed.length === 0;
+    get().recordOperation(operationType, allSucceeded);
 
-          set({
-            isLoading: false,
-            analyticsCache: {} // Clear cache after processing
-          });
-          get().recordOperation(operationType, true);
+    if (failed.length > 0 && failed.length < promises.length) {
+      set({ error: `${failed.length} of ${promises.length} advanced analytics operations failed` });
+    } else if (failed.length > 0) {
+      set({ error: 'All advanced analytics operations failed' });
+    }
 
-          console.log(`[WeaviateStore] Advanced analytics processing completed`);
+    console.log(`[WeaviateStore] Advanced analytics processing completed (${promises.length - failed.length}/${promises.length} succeeded)`);
 
-        } catch (error) {
-          console.error('[WeaviateStore] Advanced analytics processing failed:', error);
-          get().recordOperation(operationType, false);
+  } catch (error) {
+    console.error('[WeaviateStore] Advanced analytics processing failed:', error);
+    get().recordOperation(operationType, false);
 
-          set({
-            isLoading: false,
-            error: error instanceof Error ? error.message : 'Advanced analytics processing failed'
-          });
+    set({
+      isLoading: false,
+      error: error instanceof Error ? error.message : 'Advanced analytics processing failed'
+    });
 
-          throw error;
-        }
-      },
+    throw error;
+  }
+},
 
       getSyncStatus: () => {
         const { isLoading, lastSyncTime, lastSyncStats, connectionStatus } = get();

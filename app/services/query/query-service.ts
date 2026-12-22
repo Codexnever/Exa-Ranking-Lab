@@ -177,19 +177,30 @@ export class QueryService {
       return []
     }
 
-    const response =
-      await databases.listDocuments(
+    const PAGE_SIZE = 100
+    const MAX_QUERIES = 1000
+    const documents: any[] = []
+    let cursor: string | undefined
+
+    while (documents.length < MAX_QUERIES) {
+      const filters = [
+        Query.equal("userId", userId),
+        Query.orderAsc("$id"),
+        Query.limit(PAGE_SIZE),
+      ]
+      if (cursor) filters.push(Query.cursorAfter(cursor))
+      const response = await databases.listDocuments(
         DATABASE_ID,
         COLLECTIONS.QUERIES,
-        [
-          Query.equal(
-            "userId",
-            userId,
-          ),
-        ],
+        filters,
       )
+      if (response.documents.length === 0) break
+      documents.push(...response.documents)
+      cursor = response.documents[response.documents.length - 1].$id
+      if (response.documents.length < PAGE_SIZE) break
+    }
 
-    return response.documents.map(
+    return documents.map(
       (document) =>
         transformQueryDocument(
           document,

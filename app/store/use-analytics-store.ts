@@ -1,9 +1,14 @@
 // app/store/use-analytics-store.ts
 import { create } from "zustand"
 import { persist, createJSONStorage } from "zustand/middleware"
-import { toast } from "sonner"                          // ✅ static import, not dynamic
-import type { AnalyticsData, RankingSnapshot, QueryConfig } from "@/types/type"
+import { toast } from "sonner"
+import type {
+  AnalyticsData,
+  RankingSnapshot,
+  QueryConfig,
+} from "@/types/type"
 import { analyticsCalculations } from "@/app/logic/analyticsLogic"
+import { getTimeRangeString } from "@/utils/timeRangeString"
 
 let analyticsRequestSequence = 0
 let completedRequestKey: string | null = null
@@ -23,16 +28,17 @@ interface AnalyticsActions {
     userId?:        string,
     timeRangeMs?:   number,
     queries?:       QueryConfig[],
-    forceRefresh?:  boolean           // ✅ consistent param name
+    forceRefresh?:  boolean           
   ) => Promise<void>
 
   clearAnalytics:                  () => void
   setDataSource:                   (source: "appwrite" | "weaviate") => void
 
   calculateAnalyticsFromSnapshots: (
-    snapshots: RankingSnapshot[],
-    queries?:  QueryConfig[]
-  ) => void
+  snapshots: RankingSnapshot[],
+  queries?: QueryConfig[],
+  timeRange?: "7d" | "30d" | "90d" | "1y",
+) => void
 
   // Internal helpers (not exposed on hook but needed by actions)
   _getAppwriteAnalytics: (userId: string, timeRangeMs?: number, queries?: QueryConfig[]) => Promise<AnalyticsData>
@@ -42,10 +48,26 @@ interface AnalyticsActions {
 type AnalyticsStore = AnalyticsState & AnalyticsActions
 
 // ─── Snapshot hash ────────────────────────────────────────────────────────────
-// Include both id and timestamp for stable dedup — id alone may not be unique.
-function makeSnapshotHash(snapshots: RankingSnapshot[]): string {
+const DEFAULT_ANALYTICS_TIME_RANGE_MS =
+  30 * 24 * 60 * 60 * 1000
+
+function makeSnapshotFingerprint(
+  snapshots: RankingSnapshot[],
+): string {
   return snapshots
-    .map(s => `${s.id}:${s.timestamp}`)
+    .map(
+      (s) =>
+        `${s.id}:${s.timestamp}`,
+    )
+    .sort()
+    .join("|")
+}
+
+function makeQueryFingerprint(
+  queries: QueryConfig[],
+): string {
+  return queries
+    .map((query) => JSON.stringify(query))
     .sort()
     .join("|")
 }
@@ -117,69 +139,191 @@ export const useAnalyticsStore = create<AnalyticsStore>()(
       },
 
       fetchAnalytics: async (
-        userId?,
-        timeRangeMs?,
-        queries = [],
-        forceRefresh = false
-      ) => {
-        const { analytics, dataSource } = get()
+  userId?,
+  timeRangeMs?: number,
+  queries = [],
+  forceRefresh = false,
+) => {
+  const { analytics, dataSource } = get()
 
-        const requestKey = JSON.stringify([userId, dataSource, timeRangeMs])
-        if (analytics && completedRequestKey === requestKey && !forceRefresh) return
+  const normalizedUserId =
+    userId?.trim()
 
-        if (!userId?.trim()) {
-          console.error("[AnalyticsStore] fetchAnalytics: invalid userId", userId)
-          set({ error: "Valid userId is required", isLoading: false })
-          return
-        }
+  if (!normalizedUserId) {
+    console.error(
+      "[AnalyticsStore] fetchAnalytics: invalid userId",
+      userId,
+    )
 
-        const requestSequence = ++analyticsRequestSequence
-        set({ isLoading: true, error: null, analytics: null })
+    set({
+      error: "Valid userId is required",
+      isLoading: false,
+    })
 
-        try {
-          const data =
-            dataSource === "weaviate"
-              ? await get()._getWeaviateAnalytics(userId, timeRangeMs, queries)
-              : await get()._getAppwriteAnalytics(userId, timeRangeMs, queries)
+    return
+  }
 
-          if (requestSequence === analyticsRequestSequence) {
-            completedRequestKey = requestKey
-            set({ analytics: data, isLoading: false, error: null })
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : "Failed to fetch analytics"
-          console.error("[AnalyticsStore] fetchAnalytics failed:", err)
-          if (requestSequence !== analyticsRequestSequence) return
-          set({ error: message, isLoading: false })
-          toast.error(`Analytics error: ${message}`)
+  const effectiveTimeRangeMs =
+    timeRangeMs ??
+    DEFAULT_ANALYTICS_TIME_RANGE_MS
 
-          // Never replace a retrieval error with an unscoped legacy browser cache.
-        }
-      },
+  const queryFingerprint =
+    dataSource === "weaviate"
+      ? makeQueryFingerprint(queries)
+      : ""
 
-      // ✅ Uses analyticsLogic directly — no appwriteService dependency,
-      //    queries param is actually used
-      calculateAnalyticsFromSnapshots: (snapshots, queries = []) => {
-        if (!Array.isArray(snapshots)) return
+  const requestKey = JSON.stringify([
+    normalizedUserId,
+    dataSource,
+    effectiveTimeRangeMs,
+    queryFingerprint,
+  ])
 
-        // Skip if data hasn't changed
-        const hash = makeSnapshotHash(snapshots)
-        if (hash === get().lastCalculationHash && snapshots.length > 0) return
+  if (
+    analytics &&
+    completedRequestKey === requestKey &&
+    !forceRefresh
+  ) {
+    return
+  }
 
-        try {
-          const result = analyticsCalculations(queries, snapshots, "30d")
-          set({
-            analytics:           result as unknown as AnalyticsData,
-            lastCalculationHash: hash,
-          })
-        } catch (err) {
-          console.error("[AnalyticsStore] Local calculation failed:", err)
-          set({
-            error:               "Analytics calculation failed",
-            lastCalculationHash: "",
-          })
-        }
-      },
+  const requestSequence =
+    ++analyticsRequestSequence
+
+  set({
+    isLoading: true,
+    error: null,
+  })
+
+  try {
+    const data =
+      dataSource === "weaviate"
+        ? await get()._getWeaviateAnalytics(
+            normalizedUserId,
+            effectiveTimeRangeMs,
+            queries,
+          )
+        : await get()._getAppwriteAnalytics(
+    normalizedUserId,
+    effectiveTimeRangeMs,
+    queries,
+  )
+
+    if (
+      requestSequence !==
+      analyticsRequestSequence
+    ) {
+      return
+    }
+
+    completedRequestKey =
+      requestKey
+
+    set({
+      analytics: data,
+      isLoading: false,
+      error: null,
+    })
+  } catch (err) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Failed to fetch analytics"
+
+    console.error(
+      "[AnalyticsStore] fetchAnalytics failed:",
+      err,
+    )
+
+    if (
+      requestSequence !==
+      analyticsRequestSequence
+    ) {
+      return
+    }
+
+    set({
+      error: message,
+      isLoading: false,
+    })
+
+    toast.error(
+      `Analytics error: ${message}`,
+    )
+  }
+},
+
+  calculateAnalyticsFromSnapshots: (
+  snapshots,
+  queries = [],
+  timeRangeMs,
+) => {
+  if (!Array.isArray(snapshots)) {
+    return
+  }
+
+  const effectiveTimeRangeMs =
+    timeRangeMs ??
+    DEFAULT_ANALYTICS_TIME_RANGE_MS
+
+  const snapshotFingerprint =
+    makeSnapshotFingerprint(
+      snapshots,
+    )
+
+  const queryFingerprint =
+    makeQueryFingerprint(
+      queries,
+    )
+
+  const calculationFingerprint =
+    JSON.stringify([
+      snapshotFingerprint,
+      queryFingerprint,
+      effectiveTimeRangeMs,
+    ])
+
+  if (
+    calculationFingerprint ===
+      get().lastCalculationHash &&
+    snapshots.length > 0
+  ) {
+    return
+  }
+
+  try {
+    const timeRange =
+      getTimeRangeString(
+        effectiveTimeRangeMs,
+      )
+
+    const result =
+      analyticsCalculations(
+        queries,
+        snapshots,
+        timeRange,
+      )
+
+    set({
+      analytics:
+        result as unknown as AnalyticsData,
+      lastCalculationHash:
+        calculationFingerprint,
+      error: null,
+    })
+  } catch (err) {
+    console.error(
+      "[AnalyticsStore] Local calculation failed:",
+      err,
+    )
+
+    set({
+      error:
+        "Analytics calculation failed",
+      lastCalculationHash: "",
+    })
+  }
+},
 
       clearAnalytics: () => {
         ++analyticsRequestSequence
@@ -189,61 +333,98 @@ export const useAnalyticsStore = create<AnalyticsStore>()(
 
       // ── Internal helpers ──────────────────────────────────────────────────
 
-      _getAppwriteAnalytics: async (
-        userId,
-        timeRangeMs = 30 * 24 * 60 * 60 * 1000,
-        queries = []
-      ) => {
-        if (!userId?.trim()) {
-          throw new Error("Valid userId is required for Appwrite analytics")
-        }
+   _getAppwriteAnalytics: async (
+  userId: string,
+  timeRangeMs: number = DEFAULT_ANALYTICS_TIME_RANGE_MS,
+  queries: QueryConfig[] = [],
+): Promise<AnalyticsData> => {
+  if (!userId?.trim()) {
+    throw new Error(
+      "Valid userId is required for Appwrite analytics",
+    )
+  }
 
-        // Appwrite reads remain server-side so node-appwrite and the API key
-        // never enter the browser bundle. The route authenticates the session
-        // and derives the authoritative user ID; this client ID is validation
-        // only and is intentionally not sent over the wire.
-        void queries
-        const day = 24 * 60 * 60 * 1000
-        const timeRange = timeRangeMs <= 7 * day
-          ? "7d"
-          : timeRangeMs <= 30 * day
-            ? "30d"
-            : timeRangeMs <= 90 * day
-              ? "90d"
-              : "1y"
-        const response = await fetch(`/api/analytics?timeRange=${timeRange}`, {
-          credentials: "include",
-        })
-        const result = await response.json()
-        if (!response.ok) {
-          throw new Error(result.error ?? `Analytics API error: ${response.status}`)
-        }
-        return result as AnalyticsData
+  const day = 24 * 60 * 60 * 1000
+
+  const timeRange =
+    timeRangeMs <= 7 * day
+      ? "7d"
+      : timeRangeMs <= 30 * day
+        ? "30d"
+        : timeRangeMs <= 90 * day
+          ? "90d"
+          : "1y"
+
+  const response = await fetch(
+    "/api/analytics",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
+      credentials: "include",
+      cache: "no-store",
+      body: JSON.stringify({
+        timeRange,
+        queries,
+      }),
+    },
+  )
+
+  const result = await response.json()
+
+  if (!response.ok) {
+    throw new Error(
+      result.error ??
+        `Analytics API error: ${response.status}`,
+    )
+  }
+
+  return result as AnalyticsData
+},
 
       _getWeaviateAnalytics: async (
-        userId,
-        timeRangeMs = 30 * 24 * 60 * 60 * 1000,
-        queries = []
-      ) => {
-        if (!userId?.trim()) {
-          throw new Error("Valid userId is required for Weaviate analytics")
-        }
+  userId,
+  timeRangeMs = DEFAULT_ANALYTICS_TIME_RANGE_MS,
+  queries = [],
+) => {
+  if (!userId?.trim()) {
+    throw new Error(
+      "Valid userId is required for Weaviate analytics",
+    )
+  }
 
-        const response = await fetch("/api/weaviate", {
-          method:  "POST",
-          headers: { "Content-Type": "application/json" },
-          body:    JSON.stringify({ userId, timeRangeMs, queries }),
-        })
-
-        const result = await response.json()
-
-        if (!response.ok || !result.success || !result.data) {
-          throw new Error(result.error ?? `Weaviate API error: ${response.status}`)
-        }
-
-        return result.data
+  const response = await fetch(
+    "/api/weaviate",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
+      body: JSON.stringify({
+        userId: userId.trim(),
+        timeRangeMs,
+        queries,
+      }),
+    },
+  )
+
+  const result =
+    await response.json()
+
+  if (
+    !response.ok ||
+    !result.success ||
+    !result.data
+  ) {
+    throw new Error(
+      result.error ??
+        `Weaviate API error: ${response.status}`,
+    )
+  }
+
+  return result.data
+},
     }),
 
     {

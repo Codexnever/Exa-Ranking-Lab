@@ -1,6 +1,6 @@
 // app/services/analytics-service.ts
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
-
+const DEFAULT_ANALYTICS_TIME_RANGE_MS = 30 * 24 * 60 * 60 * 1000
 import { calculateStandardDeviation } from "@/app/services/appwrite/analytics-calculations"
 import type {
   EnhancedAnalyticsData,
@@ -58,66 +58,142 @@ export class AnalyticsService {
   // ── Data fetching ──────────────────────────────────────────────────────────
 
   async getAnalytics(
-    userId?:     string,
-    timeRangeMs?: number,
-    // ✅ Accept queries so categoryDistribution is populated
-    queries:     QueryConfig[] = []
-  ): Promise<EnhancedAnalyticsData> {
-    try {
-      let snapshots: RankingSnapshot[] = []
+  userId?: string,
+  timeRangeMs?: number,
+  queries: QueryConfig[] = [],
+): Promise<EnhancedAnalyticsData> {
+  try {
+    let snapshots: RankingSnapshot[] = []
 
-      if (this.isLocal) {
-        snapshots = loadFromStorage<RankingSnapshot>("snapshots")
-        if (userId) snapshots = snapshots.filter(s => s.userId === userId)
-        if (timeRangeMs) {
-          const cutoff = Date.now() - timeRangeMs
-          snapshots = snapshots.filter(s => new Date(s.timestamp).getTime() > cutoff)
-        }
-      } else {
-        const q: string[] = userId ? [Query.equal("userId", userId)] : []
-        if (timeRangeMs) {
-          q.push(Query.greaterThan("timestamp", new Date(Date.now() - timeRangeMs).toISOString()))
-        }
+    const effectiveTimeRangeMs =
+      timeRangeMs ?? DEFAULT_ANALYTICS_TIME_RANGE_MS
 
-        const collectionId = COLLECTIONS.SNAPSHOTS || "683382eb0006b9130dc5"
-        const response     = await databases.listDocuments(DATABASE_ID, collectionId, q)
+    if (this.isLocal) {
+      snapshots = loadFromStorage<RankingSnapshot>("snapshots")
 
-        snapshots = response.documents
-          .map(doc => {
-            try   { return transformSnapshotDocument(doc, this.isLocal) }
-            catch (err) { console.warn("[AnalyticsService] Failed to transform snapshot:", err); return null }
-          })
-          .filter((s): s is RankingSnapshot => s !== null)
+      if (userId) {
+        snapshots = snapshots.filter(
+          (s) => s.userId === userId,
+        )
       }
 
-      snapshots.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
-      console.log(`[AnalyticsService] Fetched ${snapshots.length} snapshots for user ${userId ?? "all"}`)
+      if (effectiveTimeRangeMs > 0) {
+        const cutoff =
+          Date.now() - effectiveTimeRangeMs
 
-      return this.calculateEnhancedAnalyticsFromSnapshots(snapshots, queries)
-    } catch (err) {
-      console.error("[AnalyticsService] getAnalytics failed:", err)
-      throw err
+        snapshots = snapshots.filter(
+          (s) =>
+            new Date(s.timestamp).getTime() > cutoff,
+        )
+      }
+    } else {
+      const q: string[] = userId
+        ? [Query.equal("userId", userId)]
+        : []
+
+      if (effectiveTimeRangeMs > 0) {
+        q.push(
+          Query.greaterThan(
+            "timestamp",
+            new Date(
+              Date.now() - effectiveTimeRangeMs,
+            ).toISOString(),
+          ),
+        )
+      }
+
+      const collectionId =
+        COLLECTIONS.SNAPSHOTS
+      if (!collectionId) {
+        throw new Error("COLLECTION_SNAPSHOTS is not configured")
+      }
+
+      const PAGE_SIZE = 100
+      const MAX_DOCS = 2000
+      let cursor: string | undefined
+      const docs: any[] = []
+      while (docs.length < MAX_DOCS) {
+        const pageQueries = [...q, Query.orderDesc("timestamp"), Query.limit(PAGE_SIZE)]
+        if (cursor) pageQueries.push(Query.cursorAfter(cursor))
+        const pageResponse = await databases.listDocuments(DATABASE_ID, collectionId, pageQueries)
+        if (pageResponse.documents.length === 0) break
+        docs.push(...pageResponse.documents)
+        cursor = pageResponse.documents[pageResponse.documents.length - 1].$id
+        if (pageResponse.documents.length < PAGE_SIZE) break
+      }
+      const response = { documents: docs }
+
+      snapshots = response.documents
+        .map((doc) => {
+          try {
+            return transformSnapshotDocument(
+              doc,
+              this.isLocal,
+            )
+          } catch (err) {
+            console.warn(
+              "[AnalyticsService] Failed to transform snapshot:",
+              err,
+            )
+            return null
+          }
+        })
+        .filter(
+          (s): s is RankingSnapshot =>
+            s !== null,
+        )
     }
+
+    snapshots.sort(
+      (a, b) =>
+        new Date(a.timestamp).getTime() -
+        new Date(b.timestamp).getTime(),
+    )
+
+    console.log(
+      `[AnalyticsService] Fetched ${snapshots.length} snapshots for user ${userId ?? "all"}`,
+    )
+
+    return this.calculateEnhancedAnalyticsFromSnapshots(
+      snapshots,
+      queries,
+      effectiveTimeRangeMs,
+    )
+  } catch (err) {
+    console.error(
+      "[AnalyticsService] getAnalytics failed:",
+      err,
+    )
+    throw err
   }
+}
 
   // ── Enhanced analytics calculation ────────────────────────────────────────
 
   calculateEnhancedAnalyticsFromSnapshots(
-    snapshots: RankingSnapshot[],
-    queries:   QueryConfig[] = []       //  queries param so categories are populated
-  ): EnhancedAnalyticsData {
+  snapshots: RankingSnapshot[],
+  queries: QueryConfig[] = [],
+  timeRangeMs: number = DEFAULT_ANALYTICS_TIME_RANGE_MS,
+): EnhancedAnalyticsData {
     if (!snapshots?.length) {
       console.warn("[AnalyticsService] No snapshots for calculation.")
       return this.getDefaultEnhancedAnalytics()
     }
-
     //  Safe min/max — no spread on large arrays
-    const timestamps   = snapshots.map(s => new Date(s.timestamp).getTime())
-    const rangeMs      = arrayMax(timestamps) - arrayMin(timestamps)
-    // Use 30d as floor so single-snapshot sets get meaningful range
-    const timeRangeStr = getTimeRangeString(Math.max(rangeMs, 30 * 24 * 60 * 60 * 1000))
+    const calculationTimeRangeMs =
+  Number.isFinite(timeRangeMs) && timeRangeMs > 0
+    ? timeRangeMs
+    : DEFAULT_ANALYTICS_TIME_RANGE_MS
 
-    const analytics = analyticsCalculations(queries, snapshots, timeRangeStr)
+const timeRangeStr =
+  getTimeRangeString(calculationTimeRangeMs)
+
+const analytics =
+  analyticsCalculations(
+    queries,
+    snapshots,
+    timeRangeStr,
+  )
 
     const dataQuality       = this.assessDataQuality(snapshots)
     const responseTimeStats = this.calculateResponseTimeStatistics(snapshots)
@@ -149,29 +225,47 @@ export class AnalyticsService {
 
   // ── Legacy method — delegates to enhanced version ─────────────────────────
 
-  calculateAnalyticsFromSnapshots(snapshots: RankingSnapshot[]): AnalyticsData {
-    if (!snapshots?.length) {
-      console.warn("[AnalyticsService] No snapshots for calculation.")
-      return this.getDefaultAnalytics()
-    }
-
-    // Reuse the enhanced calculation and pick out the AnalyticsData fields
-    const enhanced = this.calculateEnhancedAnalyticsFromSnapshots(snapshots)
-
-    return {
-      //  Spread the enhanced object to automatically include all core AnalyticsData properties
-      ...enhanced,
-      rankingStability:    enhanced.rankingStability    ?? 0,
-      volatilityIndex:     enhanced.volatilityIndex     ?? 0,
-      domainDiversity:     enhanced.domainDiversity     ?? 0,
-      avgResponseTime:     enhanced.avgResponseTime     ?? 0,
-      newContentDiscovery: enhanced.newContentDiscovery ?? 0,
-      querySuccessRate:    enhanced.querySuccessRate    ?? 0,
-      trendSlope:          enhanced.trendSlope          ?? 0,
-      predictedPosition:   enhanced.predictedPosition   ?? 0,
-      isAnomaly:           enhanced.isAnomaly            ?? false,
-    }
+  calculateAnalyticsFromSnapshots(
+  snapshots: RankingSnapshot[],
+  queries: QueryConfig[] = [],
+  timeRangeMs: number = DEFAULT_ANALYTICS_TIME_RANGE_MS,
+): AnalyticsData {
+  if (!snapshots?.length) {
+    console.warn(
+      "[AnalyticsService] No snapshots for calculation.",
+    )
+    return this.getDefaultAnalytics()
   }
+
+  const enhanced =
+    this.calculateEnhancedAnalyticsFromSnapshots(
+      snapshots,
+      queries,
+      timeRangeMs,
+    )
+
+  return {
+    ...enhanced,
+    rankingStability:
+      enhanced.rankingStability ?? 0,
+    volatilityIndex:
+      enhanced.volatilityIndex ?? 0,
+    domainDiversity:
+      enhanced.domainDiversity ?? 0,
+    avgResponseTime:
+      enhanced.avgResponseTime ?? 0,
+    newContentDiscovery:
+      enhanced.newContentDiscovery ?? 0,
+    querySuccessRate:
+      enhanced.querySuccessRate ?? 0,
+    trendSlope:
+      enhanced.trendSlope ?? 0,
+    predictedPosition:
+      enhanced.predictedPosition ?? 0,
+    isAnomaly:
+      enhanced.isAnomaly ?? false,
+  }
+}
 
   // ── Statistical helpers ────────────────────────────────────────────────────
 

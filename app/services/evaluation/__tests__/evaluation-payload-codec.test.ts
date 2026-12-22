@@ -1,4 +1,5 @@
-import { assertPayloadField, deterministicJson, sha256, splitPayload, createManifest, parseManifest, reconstructChunks } from "../evaluation-payload-codec"
+import { assertPayloadField, deterministicJson, splitPayload, createManifest, parseManifest, reconstructChunks } from "../evaluation-payload-codec"
+import { sha256 } from "@/utils/hashing"
 
 describe("evaluation payload codec",()=>{
  test("sorts nested objects and preserves arrays",()=>expect(deterministicJson({z:1,a:{d:2,c:[3,2]},n:null,b:true})).toBe('{"a":{"c":[3,2],"d":2},"b":true,"n":null,"z":1}'))

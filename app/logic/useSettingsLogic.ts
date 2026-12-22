@@ -49,6 +49,8 @@ export function useSettingsLogic() {
   const { apiKey, apiStatus, lastTested, setSettings } = useSettingsStore()
   
   // ✅ Enhanced loading states with better typing
+  const [hasApiKey, setHasApiKey] = useState(false)
+  const [apiKeyLast4, setApiKeyLast4] = useState<string | null>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [isClearing, setIsClearing] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
@@ -87,8 +89,10 @@ export function useSettingsLogic() {
         // Load settings
         if (settingsRes.status === 'fulfilled' && settingsRes.value.ok) {
           const settingsData = await settingsRes.value.json()
+          setHasApiKey(Boolean(settingsData.hasApiKey))
+          setApiKeyLast4(typeof settingsData.apiKeyLast4 === "string" ? settingsData.apiKeyLast4 : null)
           setSettings({
-            apiKey: settingsData.apiKey || "",
+            apiKey: "",
             apiStatus: settingsData.apiStatus || "unknown",
             lastTested: settingsData.lastTested || null,
           })
@@ -109,7 +113,7 @@ export function useSettingsLogic() {
 
   // ✅ Enhanced API connection test with retry logic
   const testApiConnection = useCallback(async () => {
-    if (!apiKey.trim()) {
+    if (!apiKey.trim() && !hasApiKey) {
       toast.error("Please enter an API key first")
       return false
     }
@@ -124,7 +128,8 @@ export function useSettingsLogic() {
       const response = await fetch("/api/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey: apiKey.trim() }),
+        credentials: "include",
+        body: JSON.stringify(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         signal: controller.signal,
       })
 
@@ -145,7 +150,7 @@ export function useSettingsLogic() {
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({
-            apiKey,
+            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
             apiStatus: "connected",
             lastTested: now,
           }),
@@ -172,11 +177,11 @@ export function useSettingsLogic() {
     } finally {
       setIsTesting(false)
     }
-  }, [apiKey, setSettings])
+  }, [apiKey, hasApiKey, setSettings])
 
   // ✅ Enhanced API key saving with validation
   const handleSaveApiKey = useCallback(async () => {
-    if (!apiKey.trim()) {
+    if (!apiKey.trim() && !hasApiKey) {
       toast.error("API key cannot be empty")
       return
     }
@@ -188,7 +193,7 @@ export function useSettingsLogic() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ apiKey: apiKey.trim(), apiStatus, lastTested }),
+        body: JSON.stringify({ ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), apiStatus, lastTested }),
       })
       
       if (!res.ok) {
@@ -196,7 +201,11 @@ export function useSettingsLogic() {
         throw new Error(data.error || "Failed to update API key")
       }
       
-      toast.success("API key updated successfully!")
+      const saveData = await res.json().catch(() => null)
+      setHasApiKey(true)
+      setApiKeyLast4(typeof saveData?.apiKeyLast4 === "string" ? saveData.apiKeyLast4 : null)
+      setSettings({ apiKey: "" })
+      toast.success(apiKey.trim() ? "API key updated successfully!" : "Settings updated successfully!")
       
       // Auto-test connection after saving
       if (window.confirm("Would you like to test the connection now?")) {
@@ -208,7 +217,7 @@ export function useSettingsLogic() {
     } finally {
       setIsSavingKey(false)
     }
-  }, [apiKey, apiStatus, lastTested, testApiConnection])
+  }, [apiKey, hasApiKey, apiStatus, lastTested, setSettings, testApiConnection])
 
   // ✅ Enhanced preferences handling
   const handleSavePreferences = useCallback(async () => {
@@ -472,6 +481,8 @@ const exportData: ExportData = {
   return {
     // API settings
     apiKey,
+    hasApiKey,
+    apiKeyLast4,
     apiStatus,
     lastTested,
     isTesting,
@@ -496,7 +507,7 @@ const exportData: ExportData = {
     dataStats,
     
     // Utility
-    isReady: !!(user && apiKey && apiStatus === "connected"),
+    isReady: !!(user && (apiKey || hasApiKey) && apiStatus === "connected"),
     hasData: dataStats.queries > 0 || dataStats.snapshots > 0,
   }
 }

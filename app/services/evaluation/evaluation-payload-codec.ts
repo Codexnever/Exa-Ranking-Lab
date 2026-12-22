@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto"
+// evaluation-payload-codec.ts
+import { sha256 } from "@/utils/hashing"
 
 export const PAYLOAD_CHUNK_MAX_UTF8_BYTES = 8_000
 export const PAYLOAD_CHUNK_MAX_SCHEMA_CHARACTERS = 8_000
@@ -229,22 +230,6 @@ export function deterministicJson(
       new Set(),
     ),
   )
-}
-
-/**
- * Returns the SHA-256 hash of a UTF-8 string as lowercase hexadecimal.
- */
-export function sha256(
-  value: string,
-): string {
-  return createHash("sha256")
-    .update(
-      Buffer.from(
-        value,
-        "utf8",
-      ),
-    )
-    .digest("hex")
 }
 
 /**

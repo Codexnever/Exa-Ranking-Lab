@@ -12,17 +12,54 @@ describe("EnhancedAnalyticsService orchestration", () => {
         vector: [1, 0],
       },
     ])
+
     const service = new EnhancedAnalyticsService(false, {
       detectContentAnomalies,
-      getCacheStats: () => ({ totalVectors: 1 }),
+      getCacheStats: () => ({
+        totalVectors: 1,
+      }),
     } as never)
 
-    ;(service as unknown as { getSnapshotsForUser: jest.Mock }).getSnapshotsForUser = jest.fn().mockResolvedValue([])
+    ;(
+      service as unknown as {
+        getSnapshotsForUser: jest.Mock
+      }
+    ).getSnapshotsForUser = jest
+      .fn()
+      .mockResolvedValue([])
 
-    const result = await service.getSemanticAnalytics("user-1", 30 * 24 * 60 * 60 * 1000, [])
+    const result = await service.getSemanticAnalytics(
+      "user-1",
+      30 * 24 * 60 * 60 * 1000,
+      [],
+    )
 
     expect(detectContentAnomalies).toHaveBeenCalledTimes(1)
-    expect(detectContentAnomalies).toHaveBeenCalledWith("user-1", 30 * 24 * 60 * 60 * 1000)
-    expect(result.semanticInsights?.contentAnomalies.count).toBe(1)
+
+    expect(detectContentAnomalies).toHaveBeenCalledWith(
+      "user-1",
+      30 * 24 * 60 * 60 * 1000,
+    )
+
+    const contentAnomalies =
+      result.semanticInsights?.contentAnomalies
+
+    if (!contentAnomalies || Array.isArray(contentAnomalies)) {
+      throw new Error(
+        "Expected contentAnomalies to be a summary object",
+      )
+    }
+
+    expect(contentAnomalies.count).toBe(1)
+
+    expect(contentAnomalies.anomalies).toHaveLength(1)
+
+    expect(contentAnomalies.anomalies[0]?.queryId).toBe(
+      "query-1",
+    )
+
+    expect(
+      contentAnomalies.anomalies[0]?.anomalyScore,
+    ).toBe(3)
   })
 })

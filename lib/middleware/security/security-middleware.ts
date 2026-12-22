@@ -4,6 +4,45 @@ import { getCurrentUser } from "@/lib/middleware/authentication/auth"
 import { RateLimiter, RateLimitConfig } from "@/lib/middleware/ratelimiting/rate-limiter"
 import { SecurityContext } from "@/types/type"
 
+const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set("X-Content-Type-Options", "nosniff")
+  response.headers.set("X-Frame-Options", "DENY")
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin")
+  return response
+}
+
+function getAllowedOrigins(requestOrigin: string): Set<string> {
+  const allowed = new Set<string>([requestOrigin])
+  for (const raw of [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL]) {
+    if (!raw) continue
+    try {
+      allowed.add(new URL(raw).origin)
+    } catch {
+      // Ignore invalid configured URL
+    }
+  }
+  return allowed
+}
+
+function isOriginAllowed(request: NextRequest, requireHeader: boolean): boolean {
+  const allowed = getAllowedOrigins(request.nextUrl.origin)
+  const origin = request.headers.get("origin")
+  if (origin) return allowed.has(origin)
+
+  const referer = request.headers.get("referer")
+  if (referer) {
+    try {
+      return allowed.has(new URL(referer).origin)
+    } catch {
+      return false
+    }
+  }
+
+  return !requireHeader
+}
+
 //  ADD: Missing createSecurityContext function
 async function createSecurityContext(request: NextRequest): Promise<SecurityContext | null> {
   const user = await getCurrentUser()
@@ -28,7 +67,12 @@ export function withEnhancedSecurity(
   handler: (req: NextRequest, context: SecurityContext, ...args: any[]) => Promise<NextResponse>,
   options: {
     rateLimit?: RateLimitConfig
-    requireCSRF?: boolean // Keep this for future use, but default to false
+    /**
+     * Enforces Origin/Referer same-origin validation on state-changing requests.
+     * Defaults to checking Origin/Referer whenever present; set to `true` to
+     * require one of those headers, or `false` to explicitly opt out.
+     */
+    requireCSRF?: boolean
     allowedMethods?: string[]
     logAttempts?: boolean
   } = {}
@@ -37,26 +81,48 @@ export function withEnhancedSecurity(
     const startTime = Date.now()
     
     try {
-      // Create security context
-      const context = await createSecurityContext(request)
-      if (!context) {
-        return NextResponse.json({ error: "Authentication required" }, { status: 401 })
-      }
+      const method = request.method.toUpperCase()
 
-      // Method validation
-      if (options.allowedMethods && !options.allowedMethods.includes(context.method)) {
-        return NextResponse.json(
-          { error: `Method ${context.method} not allowed` }, 
-          { status: 405 }
+      // Method validation (before auth so disallowed methods fail fast)
+      if (options.allowedMethods && !options.allowedMethods.includes(method)) {
+        return applySecurityHeaders(
+          NextResponse.json(
+            { error: `Method ${method} not allowed` },
+            { status: 405 }
+          )
         )
       }
 
-      // Rate limiting (keep this for security)
+      // CSRF Origin/Referer validation for state-changing methods
+      if (STATE_CHANGING_METHODS.has(method) && options.requireCSRF !== false) {
+        if (!isOriginAllowed(request, options.requireCSRF === true)) {
+          if (options.logAttempts) {
+            console.warn(`[Security] Rejected cross-origin ${method} on ${request.nextUrl.pathname}`)
+          }
+          return applySecurityHeaders(
+            NextResponse.json(
+              { error: "Cross-origin request rejected" },
+              { status: 403 }
+            )
+          )
+        }
+      }
+
+      // Create security context
+      const context = await createSecurityContext(request)
+      if (!context) {
+        return applySecurityHeaders(
+          NextResponse.json({ error: "Authentication required" }, { status: 401 })
+        )
+      }
+
+      // Rate limiting
       if (options.rateLimit) {
         const rateLimitResult = await RateLimiter.checkLimit(
           context.user.$id, 
           context.endpoint, 
-          options.rateLimit
+          options.rateLimit,
+          request,
         )
 
         if (!rateLimitResult.allowed) {
@@ -67,27 +133,24 @@ export function withEnhancedSecurity(
             console.warn(`[Security] Rate limit exceeded for user ${context.user.$id} on ${context.endpoint}`)
           }
 
-          return NextResponse.json(
-            { 
-              error: "Too many requests. Please slow down.",
-              retryAfter,
-              remaining: 0
-            },
-            { 
-              status: 429,
-              headers: { 
-                "Retry-After": retryAfter.toString(),
-                "X-RateLimit-Remaining": "0",
-                "X-RateLimit-Used": rateLimitResult.used?.toString() || "unknown"
+          return applySecurityHeaders(
+            NextResponse.json(
+              { 
+                error: "Too many requests. Please slow down.",
+                retryAfter,
+                remaining: 0
+              },
+              { 
+                status: 429,
+                headers: { 
+                  "Retry-After": retryAfter.toString(),
+                  "X-RateLimit-Remaining": "0",
+                  "X-RateLimit-Used": rateLimitResult.used?.toString() || "unknown"
+                }
               }
-            }
+            )
           )
         }
-      }
-
-      // ✅ CSRF REMOVED - Skip CSRF validation entirely for development
-      if (process.env.NODE_ENV === 'development') {
-        console.log('[Security] CSRF validation skipped for development')
       }
 
       // Execute handler with context
@@ -95,13 +158,10 @@ export function withEnhancedSecurity(
       
       // Record successful operation for rate limiting
       if (response.status < 400 && options.rateLimit) {
-        RateLimiter.recordSuccess(context.user.$id, context.endpoint)
+        RateLimiter.recordSuccess(context.user.$id, context.endpoint, options.rateLimit.keyGenerator)
       }
 
-      // Add security headers
-      response.headers.set('X-Content-Type-Options', 'nosniff')
-      response.headers.set('X-Frame-Options', 'DENY')
-      response.headers.set('X-XSS-Protection', '1; mode=block')
+      applySecurityHeaders(response)
       
       // Log successful operations
       if (options.logAttempts && response.status < 400) {
@@ -116,14 +176,16 @@ export function withEnhancedSecurity(
         console.error(`[Security] Error in ${request.nextUrl.pathname}:`, error)
       }
       
-      return NextResponse.json(
-        { 
-          error: "An unexpected error occurred",
-          ...(process.env.NODE_ENV === 'development' && { 
-            details: error instanceof Error ? error.message : 'Unknown error'
-          })
-        },
-        { status: 500 }
+      return applySecurityHeaders(
+        NextResponse.json(
+          { 
+            error: "An unexpected error occurred",
+            ...(process.env.NODE_ENV === 'development' && { 
+              details: error instanceof Error ? error.message : 'Unknown error'
+            })
+          },
+          { status: 500 }
+        )
       )
     }
   }

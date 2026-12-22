@@ -1,68 +1,185 @@
-// app/api/analytics/route.ts
-import { type NextRequest, NextResponse } from "next/server"
+// api/analytics/route.ts
+import {
+  type NextRequest,
+  NextResponse,
+} from "next/server"
+
 import { AnalyticsService } from "@/app/logic/analytics-service"
-import { getCurrentUser } from "@/lib/middleware/authentication/auth"
-import { calculateTimeRangeMs } from "@/app/logic/analyticsLogic"
+import {
+  getCurrentUser,
+} from "@/lib/middleware/authentication/auth"
+import {
+  calculateTimeRangeMs,
+} from "@/app/logic/analyticsLogic"
+import type {
+  QueryConfig,
+} from "@/types/type"
 
-// Reuse the stateless analytics service across requests.
-const analyticsService = new AnalyticsService(false)
+const analyticsService =
+  new AnalyticsService(false)
 
-// Supported analytics time ranges.
-const VALID_TIME_RANGES = new Set(["7d", "30d", "90d", "1y"])
+const VALID_TIME_RANGES =
+  new Set([
+    "7d",
+    "30d",
+    "90d",
+    "1y",
+  ])
 
-/**
- * Removes raw snapshot data from the analytics response.
- *
- * `filteredSnapshots` is used internally for calculations and may contain
- * thousands of snapshots with large result arrays. The client only needs
- * the computed analytics metrics, so returning the raw snapshots would
- * unnecessarily increase the response size.
- */
 function stripRawData(
   analytics: Record<string, unknown>,
-): Record<string, unknown> {
-  const { filteredSnapshots: _, ...rest } = analytics
+) {
+  const {
+    filteredSnapshots: _,
+    ...rest
+  } = analytics
+
   return rest
 }
 
-export async function GET(request: NextRequest) {
-  try {
-    // Authenticate the request before loading analytics data.
-    const user = await getCurrentUser()
+function normalizeTimeRange(
+  value: unknown,
+): {
+  range: "7d" | "30d" | "90d" | "1y"
+  timeRangeMs: number
+} {
+  const rawRange =
+    typeof value === "string"
+      ? value
+      : "30d"
 
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+  const range =
+    VALID_TIME_RANGES.has(
+      rawRange,
+    )
+      ? (rawRange as
+          | "7d"
+          | "30d"
+          | "90d"
+          | "1y")
+      : "30d"
 
-    const { searchParams } = request.nextUrl
+  return {
+    range,
+    timeRangeMs:
+      calculateTimeRangeMs(range),
+  }
+}
 
-    // Fall back to the default range when an unsupported value is provided.
-    const rawRange = searchParams.get("timeRange") ?? "30d"
-    const timeRange = VALID_TIME_RANGES.has(rawRange) ? rawRange : "30d"
-    const timeRangeMs = calculateTimeRangeMs(timeRange)
+async function buildAnalyticsResponse(
+  request: NextRequest,
+  queries: QueryConfig[] = [],
+  timeRangeValue?: unknown,
+) {
+  const user =
+    await getCurrentUser()
 
-    const analytics = await analyticsService.getAnalytics(
+  if (!user) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401 },
+    )
+  }
+
+  const {
+    range,
+    timeRangeMs,
+  } = normalizeTimeRange(
+    timeRangeValue,
+  )
+
+  const analytics =
+    await analyticsService.getAnalytics(
       user.$id,
       timeRangeMs,
+      queries,
     )
 
-    // Raw snapshots are not required by the analytics client.
-    const response = stripRawData(
+  const response =
+    stripRawData(
       analytics as unknown as Record<string, unknown>,
     )
 
-    return NextResponse.json(response, {
+  return NextResponse.json(
+    response,
+    {
       headers: {
-        // Analytics can be briefly cached because the underlying data does not
-        // normally change between consecutive requests.
-        "Cache-Control": "private, max-age=60, stale-while-revalidate=30",
+        "Cache-Control":
+          queries.length > 0
+            ? "private, no-store"
+            : "private, max-age=60, stale-while-revalidate=30",
+        "X-Analytics-Time-Range":
+          range,
       },
-    })
+    },
+  )
+}
+
+export async function GET(
+  request: NextRequest,
+) {
+  try {
+    const {
+      searchParams,
+    } = request.nextUrl
+
+    const timeRange =
+      searchParams.get(
+        "timeRange",
+      ) ?? "30d"
+
+    return await buildAnalyticsResponse(
+      request,
+      [],
+      timeRange,
+    )
   } catch (err) {
-    console.error("[GET /api/analytics] Failed:", err)
+    console.error(
+      "[Analytics API] GET failed:",
+      err,
+    )
 
     return NextResponse.json(
-      { error: "Failed to fetch analytics" },
+      {
+        error:
+          "Failed to fetch analytics",
+      },
+      { status: 500 },
+    )
+  }
+}
+
+export async function POST(
+  request: NextRequest,
+) {
+  try {
+    const body =
+      await request.json()
+
+    const queries =
+      Array.isArray(body?.queries)
+        ? (body.queries as QueryConfig[])
+        : []
+
+    const timeRange =
+      body?.timeRange ?? "30d"
+
+    return await buildAnalyticsResponse(
+      request,
+      queries,
+      timeRange,
+    )
+  } catch (err) {
+    console.error(
+      "[Analytics API] POST failed:",
+      err,
+    )
+
+    return NextResponse.json(
+      {
+        error:
+          "Failed to fetch analytics",
+      },
       { status: 500 },
     )
   }

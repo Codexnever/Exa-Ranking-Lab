@@ -35,18 +35,25 @@ interface RateLimitResult {
   used?: number
 }
 
+const MAX_ENTRIES_BEFORE_SWEEP = 1_000
+
 /**
  * In-memory fixed-window rate limiter.
  *
  * Entries are scoped by user and endpoint unless a custom key generator is
- * provided.
+ * provided. Note: state is process-local and does not share across serverless
+ * instances; use Redis/Upstash for strict global limits.
  */
 class EnhancedRateLimiter {
-  private static requests =
-    new Map<
-      string,
-      RateLimitEntry
-    >()
+  private static requests = new Map<string, RateLimitEntry>()
+
+  private static resolveKey(
+    userId: string,
+    endpoint: string,
+    keyGenerator?: (userId: string, endpoint: string) => string,
+  ): string {
+    return keyGenerator ? keyGenerator(userId, endpoint) : `${userId}:${endpoint}`
+  }
 
   /**
    * Checks whether a request can proceed within the configured window.
@@ -55,95 +62,79 @@ class EnhancedRateLimiter {
     userId: string,
     endpoint: string,
     config: EnhancedRateLimitConfig,
+    req?: any,
   ): Promise<RateLimitResult> {
+    if (config.skipIf?.(req)) {
+      return { allowed: true, remaining: Math.max(0, config.maxRequests), used: 0 }
+    }
+
+    if (!Number.isFinite(config.maxRequests) || config.maxRequests <= 0) {
+      config.onLimitReached?.(userId, endpoint)
+      return { allowed: false, resetTime: Date.now() + Math.max(1_000, config.windowMs), remaining: 0, used: 0 }
+    }
+
     const now = Date.now()
 
-    const key =
-      config.keyGenerator
-        ? config.keyGenerator(
-            userId,
-            endpoint,
-          )
-        : `${userId}:${endpoint}`
+    if (this.requests.size >= MAX_ENTRIES_BEFORE_SWEEP) {
+      this.cleanup()
+    }
 
-    const current =
-      this.requests.get(key)
+    const key = this.resolveKey(userId, endpoint, config.keyGenerator)
+    const current = this.requests.get(key)
 
-    /*
-     * Start a new fixed window when no previous entry exists or the existing
-     * one has expired.
-     */
-    if (
-      !current ||
-      now > current.resetTime
-    ) {
-      const newEntry:
-        RateLimitEntry = {
+    if (!current || now > current.resetTime) {
+      const newEntry: RateLimitEntry = {
         count: 1,
         successCount: 0,
-        resetTime:
-          now + config.windowMs,
-        firstRequest:
-          now,
+        resetTime: now + config.windowMs,
+        firstRequest: now,
       }
-
-      this.requests.set(
-        key,
-        newEntry,
-      )
-
+      this.requests.set(key, newEntry)
       return {
         allowed: true,
-        remaining:
-          config.maxRequests - 1,
+        resetTime: newEntry.resetTime,
+        remaining: config.maxRequests - 1,
         used: 1,
       }
     }
 
-    if (
-      current.count >=
-      config.maxRequests
-    ) {
-      config.onLimitReached?.(
-        userId,
-        endpoint,
-      )
+    const effectiveCount = config.skipSuccessfulReqs
+      ? Math.max(0, current.count - current.successCount)
+      : current.count
 
+    if (effectiveCount >= config.maxRequests) {
+      config.onLimitReached?.(userId, endpoint)
       return {
         allowed: false,
-        resetTime:
-          current.resetTime,
+        resetTime: current.resetTime,
         remaining: 0,
-        used:
-          current.count,
+        used: effectiveCount,
       }
     }
 
     current.count++
+    const updatedUsed = config.skipSuccessfulReqs
+      ? Math.max(0, current.count - current.successCount)
+      : current.count
 
     return {
       allowed: true,
-      remaining:
-        config.maxRequests -
-        current.count,
-      used:
-        current.count,
+      resetTime: current.resetTime,
+      remaining: Math.max(0, config.maxRequests - updatedUsed),
+      used: updatedUsed,
     }
   }
 
   /**
-   * Records a successful operation for the default user/endpoint key.
+   * Records a successful operation for the resolved rate-limit key.
    */
   static recordSuccess(
     userId: string,
     endpoint: string,
+    keyGenerator?: (userId: string, endpoint: string) => string,
   ) {
-    const key =
-      `${userId}:${endpoint}`
-
-    const current =
-      this.requests.get(key)
-
+    const key = this.resolveKey(userId, endpoint, keyGenerator)
+    const current = this.requests.get(key)
     if (current) {
       current.successCount++
     }
@@ -155,35 +146,17 @@ class EnhancedRateLimiter {
   static getStatus(
     userId: string,
     endpoint: string,
+    keyGenerator?: (userId: string, endpoint: string) => string,
   ) {
-    const key =
-      `${userId}:${endpoint}`
-
-    const current =
-      this.requests.get(key)
-
-    if (!current) {
-      return null
-    }
+    const key = this.resolveKey(userId, endpoint, keyGenerator)
+    const current = this.requests.get(key)
+    if (!current) return null
 
     return {
-      requests:
-        current.count,
-
-      successful:
-        current.successCount,
-
-      remaining:
-        Math.max(
-          0,
-          Date.now() -
-            current.resetTime,
-        ),
-
-      resetAt:
-        new Date(
-          current.resetTime,
-        ),
+      requests: current.count,
+      successful: current.successCount,
+      remainingMs: Math.max(0, current.resetTime - Date.now()),
+      resetAt: new Date(current.resetTime),
     }
   }
 
@@ -192,25 +165,11 @@ class EnhancedRateLimiter {
    */
   static cleanup() {
     const now = Date.now()
-    let cleaned = 0
-
-    for (
-      const [
-        key,
-        value,
-      ] of this.requests.entries()
-    ) {
-      if (
-        now > value.resetTime
-      ) {
+    for (const [key, value] of this.requests.entries()) {
+      if (now > value.resetTime) {
         this.requests.delete(key)
-        cleaned++
       }
     }
-
-    console.log(
-      `[RateLimiter] Cleaned ${cleaned} expired entries`,
-    )
   }
 }
 

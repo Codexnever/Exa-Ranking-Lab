@@ -4,11 +4,12 @@ import {
   assertPayloadField,
   deterministicJson,
   reconstructChunks,
-  sha256,
   splitPayload,
   type PayloadChunk,
   type PayloadEntityType,
 } from "./evaluation-payload-codec"
+
+import { sha256 } from "@/utils/hashing"
 
 export type PayloadRevisionRef = {
   ownerUserId: string

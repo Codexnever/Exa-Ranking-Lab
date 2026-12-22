@@ -7,7 +7,7 @@ import { useSettingsLogic } from "../../app/logic/useSettingsLogic"
 import { Key } from "lucide-react"
 
 export function SettingsApiConfig() {
-  const { apiKey, setApiKey, testApiConnection, handleSaveApiKey, apiStatus, lastTested } = useSettingsLogic()
+  const { apiKey, hasApiKey, apiKeyLast4, setApiKey, testApiConnection, handleSaveApiKey, apiStatus, lastTested } = useSettingsLogic()
   return (
     <Card>
       <CardHeader>
@@ -26,7 +26,7 @@ export function SettingsApiConfig() {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="Enter your Exa API key"
+              placeholder={hasApiKey ? `Key saved${apiKeyLast4 ? ` (ending in ••••${apiKeyLast4})` : ""} — enter a new key to replace` : "Enter your Exa API key"}
             />
             <Button onClick={testApiConnection} variant="outline">
               Test Connection

@@ -1,6 +1,6 @@
 // app/services/snapshot-service.ts
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
-import { ID, Query } from "appwrite"
+import { ID, Query } from "node-appwrite"
 import { createHash } from "crypto"
 import type { RankingSnapshot } from "@/types/type"
 import { loadFromStorage, saveToStorage, transformSnapshotDocument } from "../../../utils/db-utils"
@@ -102,26 +102,38 @@ export class SnapshotService {
         return filtered
       }
 
-      const queries = [
-        Query.limit(limit),
-        Query.orderDesc("timestamp"),
-      ]
-      if (queryId) queries.push(Query.equal("queryId", queryId))
-      if (userId)  queries.push(Query.equal("userId",  userId))
+      const PAGE_SIZE = 100
+      const baseQueries = [Query.orderDesc("timestamp")]
+      if (queryId) baseQueries.push(Query.equal("queryId", queryId))
+      if (userId)  baseQueries.push(Query.equal("userId",  userId))
 
       console.log(`[SnapshotService] Analytics fetch: limit=${limit}, userId=${userId ?? "all"}`)
 
-      const response = await databases.listDocuments(DATABASE_ID, COLLECTIONS.SNAPSHOTS, queries)
+      const documents: any[] = []
+      let cursor: string | undefined
+      let total = 0
 
-      if (response.total > limit) {
+      while (documents.length < limit) {
+        const pageSize = Math.min(PAGE_SIZE, limit - documents.length)
+        const pageQueries = [...baseQueries, Query.limit(pageSize)]
+        if (cursor) pageQueries.push(Query.cursorAfter(cursor))
+        const response = await databases.listDocuments(DATABASE_ID, COLLECTIONS.SNAPSHOTS, pageQueries)
+        total = response.total
+        if (response.documents.length === 0) break
+        documents.push(...response.documents)
+        cursor = response.documents[response.documents.length - 1].$id
+        if (response.documents.length < pageSize) break
+      }
+
+      if (total > limit) {
         console.warn(
-          `[SnapshotService] getSnapshots: user ${userId} has ${response.total} snapshots; ` +
+          `[SnapshotService] getSnapshots: user ${userId} has ${total} snapshots; ` +
           `returning most recent ${limit}. Increase limit if analytics are incomplete.`
         )
       }
 
-      console.log(`[SnapshotService] Analytics: ${response.documents.length} snapshots`)
-      return response.documents.map(doc => transformSnapshotDocument(doc, false))
+      console.log(`[SnapshotService] Analytics: ${documents.length} snapshots`)
+      return documents.map(doc => transformSnapshotDocument(doc, false))
     } catch (err) {
       console.error(`[SnapshotService] getSnapshots failed (userId=${userId}, queryId=${queryId}):`, err)
       return []

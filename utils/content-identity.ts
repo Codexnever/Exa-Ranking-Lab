@@ -1,13 +1,6 @@
 
-import { createHash } from "crypto"
-
+import { sha256 } from "@/utils/hashing"
 import type { SearchResult } from "@/types/type"
-
-function sha256(value: string): string {
-  return createHash("sha256")
-    .update(value, "utf8")
-    .digest("hex")
-}
 
 export function computeContentHash(
   result: SearchResult,
@@ -29,9 +22,7 @@ export function computeContentHash(
     .trim()
     .toLowerCase()
 
-  const contentHash = createHash("sha256")
-    .update(content)
-    .digest("hex")
+  const contentHash = sha256(content)
 
   console.log("[ContentHash] Generated", {
     url,

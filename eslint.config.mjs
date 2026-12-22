@@ -24,7 +24,7 @@ export default defineConfig([
       "@typescript-eslint/no-unused-expressions":"warn",
       "@typescript-eslint/no-empty-object-type":"warn",
       "@typescript-eslint/no-require-imports":"warn",
-      "react-hooks/rules-of-hooks":"warn",
+      "react-hooks/rules-of-hooks":"error",
       "react/no-unescaped-entities":"warn",
       "prefer-const":"warn",
     },

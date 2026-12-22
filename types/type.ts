@@ -1,4 +1,5 @@
 // types/type.ts
+import { ContentAnomalyObservation } from "@/components/analytics/content-anomaly-evidence"
 import type { Models } from "appwrite"
 
 export type EmbeddingMode = "gemini" | "openai" | "position-only"
@@ -182,6 +183,7 @@ export interface AnalyticsData {
 // ============================================================================
 
 export interface EnhancedAnalyticsData extends AnalyticsData {
+  [key: string]: unknown
   contentCoherence?: ContentCoherenceResult | number
   semanticStability?: SemanticStabilityResult | number
   statisticalValidation?: StatisticalValidationResult
@@ -323,13 +325,31 @@ export interface DataQualityResult {
   vectorQuality?: number
   embeddingCoverage?: number
 }
+export interface ContentAnomalySummary {
+  count: number;
+  anomalies: ContentAnomaly[];
 
+  severityDistribution: {
+    low: number;
+    medium: number;
+    high: number;
+    critical: number;
+  };
+}
 export interface SemanticInsights {
-  contentAnomalies: {
-    count: number
-    anomalies: ContentAnomaly[]
-    severityDistribution: { low: number; medium: number; high: number; critical: number }
-  }
+   contentAnomalies:
+      | ContentAnomalyObservation[]
+      | ContentAnomalySummary
+    | {
+        count: number;
+        anomalies: ContentAnomaly[];
+        severityDistribution: {
+          low: number;
+          medium: number;
+          high: number;
+          critical: number;
+        };
+      };
   semanticClusters: {
     clusters: SemanticCluster[]
     diversity: number

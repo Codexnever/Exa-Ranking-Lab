@@ -37,8 +37,18 @@ export function filterSnapshots(
   }
 
   if (filters.domain) {
+    const targetDomain = filters.domain.trim().toLowerCase().replace(/^\./, "")
     filtered = filtered.filter(s =>
-      s.results?.some(r => r.url?.includes(filters.domain!))
+      s.results?.some(r => {
+        const rawHost = r.domain?.toLowerCase()
+        if (rawHost) return rawHost === targetDomain || rawHost.endsWith(`.${targetDomain}`)
+        try {
+          const host = new URL(r.url).hostname.toLowerCase()
+          return host === targetDomain || host.endsWith(`.${targetDomain}`)
+        } catch {
+          return false
+        }
+      })
     )
   }
 
@@ -50,7 +60,9 @@ export function filterSnapshots(
     console.warn(
       `[analyticsLogic] filterSnapshots: capped ${filtered.length} → ${maxSnapshots} snapshots`
     )
-    filtered = filtered.slice(0, maxSnapshots)
+    filtered = [...filtered]
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, maxSnapshots)
   }
 
   return filtered
@@ -235,6 +247,7 @@ export function calculateRankingTrendData(snapshots: RankingSnapshot[]): TrendPo
       const displayDate = new Date(dateKey).toLocaleDateString("en-US", {
         month: "short",
         day:   "numeric",
+        timeZone: "UTC",
       })
 
       return {
@@ -298,14 +311,14 @@ export function calculateRankingTrendData(snapshots: RankingSnapshot[]): TrendPo
 
 const CATEGORY_COLORS: Record<string, string> = {
   company:           "#3b82f6",
-  "research paper":  "#a21caf",
+  research_paper:    "#a21caf",
   news:              "#22c55e",
   pdf:               "#f59e42",
   github:            "#24292f",
   tweet:             "#1df27d",
-  "personal site":   "#f43f5e",
-  "linkedin profile":"#0a66c2",
-  "financial report":"#eab308",
+  personal_site:     "#f43f5e",
+  linkedin_profile:  "#0a66c2",
+  financial_report:  "#eab308",
   documents:         "#f97316",
 }
 
@@ -343,7 +356,7 @@ export function calculateSuccessRateByHour(snapshots: RankingSnapshot[]) {
   if (Array.isArray(snapshots)) {
     for (const snapshot of snapshots) {
       if (!snapshot?.timestamp || !snapshot?.metadata) continue
-      const hour = new Date(snapshot.timestamp).getHours()
+      const hour = new Date(snapshot.timestamp).getUTCHours()
       if (!Number.isFinite(hour)) continue
       hourly[hour].total++
       if (snapshot.results?.length) {
@@ -453,24 +466,41 @@ export function calculateSummaryMetrics(
     }
   }
 
-  // Ranking stability: average of per-snapshot position std-dev inverted
-  const stabilityScores = snapshots.map(s => {
-    const positions = (s.results ?? []).map(r => r.position ?? 0)
-    if (positions.length === 0) return 100
-    const avg = positions.reduce((sum, p) => sum + p, 0) / positions.length
-    const sd  = Math.sqrt(positions.reduce((sum, p) => sum + Math.pow(p - avg, 2), 0) / positions.length)
-    return Math.max(0, 100 - sd)
-  })
-  const rankingStability = stabilityScores.reduce((s, v) => s + v, 0) / stabilityScores.length
+  // Ranking stability & volatility: compare URL positions across consecutive
+  // snapshots of the same query rather than measuring within-snapshot spread.
+  const snapshotsByQuery = new Map<string, RankingSnapshot[]>()
+  for (const snapshot of snapshots) {
+    if (!snapshot?.queryId) continue
+    const list = snapshotsByQuery.get(snapshot.queryId) ?? []
+    list.push(snapshot)
+    snapshotsByQuery.set(snapshot.queryId, list)
+  }
 
-  // Volatility: average per-snapshot position std-dev
-  const volatilityIndex =
-    snapshots.reduce((sum, s) => {
-      const positions = (s.results ?? []).map(r => r.position ?? 0)
-      if (!positions.length) return sum
-      const avg = positions.reduce((a, p) => a + p, 0) / positions.length
-      return sum + Math.sqrt(positions.reduce((a, p) => a + Math.pow(p - avg, 2), 0) / positions.length)
-    }, 0) / snapshots.length
+  let changedSlots = 0
+  let comparedSlots = 0
+  for (const querySnapshots of snapshotsByQuery.values()) {
+    const ordered = [...querySnapshots].sort(
+      (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+    )
+    for (let i = 1; i < ordered.length; i++) {
+      const prevUrls = (ordered[i - 1].results ?? []).map(r => r.url)
+      const currUrls = (ordered[i].results ?? []).map(r => r.url)
+      const maxLen = Math.max(prevUrls.length, currUrls.length)
+      for (let pos = 0; pos < maxLen; pos++) {
+        if (!prevUrls[pos] || !currUrls[pos] || prevUrls[pos] !== currUrls[pos]) {
+          changedSlots++
+        }
+        comparedSlots++
+      }
+    }
+  }
+
+  const changeRatio = comparedSlots > 0 ? changedSlots / comparedSlots : 0
+  const hasNonEmptySnapshot = snapshots.some(s => (s.results?.length ?? 0) > 0)
+  const rankingStability = comparedSlots > 0
+    ? (1 - changeRatio) * 100
+    : hasNonEmptySnapshot ? 100 : 0
+  const volatilityIndex = comparedSlots > 0 ? changeRatio * 100 : 0
 
   // Domain diversity: unique domains / total results
   const allDomains = snapshots.flatMap(s => (s.results ?? []).map(r => r.domain).filter(Boolean))
