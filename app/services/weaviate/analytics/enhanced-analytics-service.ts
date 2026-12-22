@@ -90,12 +90,35 @@ export class EnhancedAnalyticsService extends AnalyticsService {
       snapshots         = await this.getSnapshotsForUser(userId, timeRangeMs)
       const traditional = this.calculateEnhancedAnalyticsFromSnapshots(snapshots, queries)
 
-      const contentAnomalies = await this.weaviateService.detectContentAnomalies(userId, timeRangeMs)
+      let preloadedVectorObjects:
+        | Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>
+        | undefined
+      let totalVectors: number | undefined
+
+      if (typeof this.weaviateService.fetchSearchResults === "function") {
+        preloadedVectorObjects = await this.weaviateService.fetchSearchResults({
+          userId,
+          timeRangeMs,
+          limit: 1000,
+          returnProperties: ["url", "title", "snippet", "position", "timestamp", "queryId"],
+          includeVector: true,
+        })
+        totalVectors = preloadedVectorObjects.filter(
+          obj => Array.isArray(obj.vector) && obj.vector.length > 0,
+        ).length
+      }
+
+      const contentAnomalies = await this.weaviateService.detectContentAnomalies(
+        userId,
+        timeRangeMs,
+        preloadedVectorObjects,
+      )
       const [semanticClusters, contentEvolution] = await Promise.all([
         this.analyzeSemanticClusters(contentAnomalies),
         this.analyzeContentEvolution(contentAnomalies, timeRangeMs, snapshots),
       ])
 
+      const cacheStats = this.weaviateService.getCacheStats()
       const semanticInsights: SemanticInsights = {
         contentAnomalies: {
           count:                contentAnomalies.length,
@@ -111,7 +134,13 @@ export class EnhancedAnalyticsService extends AnalyticsService {
           ...contentEvolution,
           trendDirection: this.determineEvolutionTrend(contentEvolution),
         },
-        weaviateMetrics: this.weaviateService.getCacheStats(),
+        weaviateMetrics: {
+          ...cacheStats,
+          ...(typeof totalVectors === "number" ? { totalVectors } : {}),
+          clusterCount: semanticClusters.length,
+          isConnected:  this.weaviateService.isWeaviateConnected(),
+          cacheStats,
+        },
         trendAnalysis: { growingTopics: [], decliningTopics: [], emergingPatterns: [] },
       }
 
