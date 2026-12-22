@@ -193,6 +193,24 @@ export class EvaluationStrategyBenchmarkService {
 
     const warnings: string[] = []
 
+    // Prefetch all dataset executions once when any pair lacks an explicit selection
+    // to avoid nested strategy × query Appwrite round trips.
+    const needsLookup = strategies.some(strategy =>
+      parsed.evaluationQueryIds.some(
+        evaluationQueryId => !selections.has(`${strategy.id}:${evaluationQueryId}`),
+      ),
+    )
+    const executionsByPair = new Map<string, Awaited<ReturnType<EvaluationStrategyService["listExecutions"]>>>()
+    if (needsLookup) {
+      const allExecutions = await this.strategies.listExecutions(userId, datasetId)
+      for (const item of allExecutions) {
+        const pairKey = `${item.strategyId}:${item.evaluationQueryId}`
+        const bucket = executionsByPair.get(pairKey) ?? []
+        bucket.push(item)
+        executionsByPair.set(pairKey, bucket)
+      }
+    }
+
     for (const strategy of strategies) {
       const queries:
         StrategyQueryResult[] = []
@@ -225,13 +243,7 @@ export class EvaluationStrategyBenchmarkService {
               selections.get(key)!,
             )
         } else {
-          const available =
-            await this.strategies.listExecutions(
-              userId,
-              datasetId,
-              strategy.id,
-              evaluationQueryId,
-            )
+          const available = executionsByPair.get(key) ?? []
 
           if (
             available.length !== 1

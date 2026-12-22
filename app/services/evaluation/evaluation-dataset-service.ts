@@ -1398,19 +1398,26 @@ export class EvaluationDatasetService {
         id,
       )
 
-    const queries =
-      await this.repository.listQueries(
-        id,
-      )
+    const [queries, judgments] = await Promise.all([
+      this.repository.listQueries(id),
+      this.repository.listJudgments(id),
+    ])
 
-    const judgments =
-      await this.repository.listJudgments(
-        id,
-      )
+    const queryProgress: Record<string, { accepted: number; conflicted: number }> = {}
+    for (const query of queries) {
+      queryProgress[query.id] = { accepted: 0, conflicted: 0 }
+    }
+    for (const judgment of judgments) {
+      const bucket = queryProgress[judgment.evaluationQueryId]
+      if (!bucket) continue
+      if (judgment.status === "accepted") bucket.accepted++
+      else if (judgment.status === "conflicted") bucket.conflicted++
+    }
 
     return {
       dataset,
       queries,
+      queryProgress,
       readiness:
         this.freezeReadiness(
           dataset,

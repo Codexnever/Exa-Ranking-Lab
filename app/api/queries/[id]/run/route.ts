@@ -4,6 +4,7 @@ import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
+import { getCachedUserApiKey, setCachedUserApiKey } from "@/lib/cache/runtime-caches"
 import { computeContentHash } from "@/utils/content-identity"
 import type { SecurityContext, QueryConfig, SearchResult } from "@/types/type"
 
@@ -27,8 +28,63 @@ async function getWeaviateService() {
 
 // ─── Concurrent execution dedup ───────────────────────────────────────────────
 
-const activeExecutions = new Map<string, { timestamp: number; promise: Promise<NextResponse> }>()
+interface ExecutionTiming {
+  queryLoadMs: number
+  settingsLoadMs: number
+  exaWallMs: number
+  resultProcessingMs: number
+  snapshotCreateMs: number
+  postSnapshotMs: number
+  handlerTotalMs: number
+}
+
+interface ExecutionResultPayload {
+  status: number
+  body: Record<string, unknown>
+  timing: ExecutionTiming
+}
+
+const activeExecutions = new Map<string, { timestamp: number; promise: Promise<ExecutionResultPayload> }>()
 const EXECUTION_TTL_MS = 30_000
+
+function formatServerTiming(timing: ExecutionTiming): string {
+  return [
+    `query;dur=${timing.queryLoadMs.toFixed(1)}`,
+    `settings;dur=${timing.settingsLoadMs.toFixed(1)}`,
+    `exa;dur=${timing.exaWallMs.toFixed(1)}`,
+    `process;dur=${timing.resultProcessingMs.toFixed(1)}`,
+    `snapshot;dur=${timing.snapshotCreateMs.toFixed(1)}`,
+    `post;dur=${timing.postSnapshotMs.toFixed(1)}`,
+    `total;dur=${timing.handlerTotalMs.toFixed(1)}`,
+  ].join(", ")
+}
+
+function buildExecutionResponse(result: ExecutionResultPayload): NextResponse {
+  return NextResponse.json(result.body, {
+    status: result.status,
+    headers: {
+      "Server-Timing": formatServerTiming(result.timing),
+    },
+  })
+}
+
+async function resolveUserApiKey(userId: string): Promise<{ apiKey: string | undefined; settingsLoadMs: number }> {
+  const settingsLoadStartedAt = performance.now()
+  const cached = getCachedUserApiKey(userId)
+  if (cached) {
+    return { apiKey: cached, settingsLoadMs: performance.now() - settingsLoadStartedAt }
+  }
+  const settingsRes = await databases.listDocuments(
+    DATABASE_ID,
+    COLLECTIONS.SETTINGS,
+    [Query.equal("userId", userId)]
+  )
+  const apiKey = settingsRes?.documents?.[0]?.apiKey as string | undefined
+  if (apiKey) {
+    setCachedUserApiKey(userId, apiKey)
+  }
+  return { apiKey, settingsLoadMs: performance.now() - settingsLoadStartedAt }
+}
 
 // ─── Content type mapping ─────────────────────────────────────────────────────
 
@@ -75,9 +131,15 @@ export const POST = withEnhancedSecurity(
     }
 
     const queryLoadStartedAt = performance.now()
-    const query = await databaseService.queryService.getQuery(queryId)
-    const queryLoadMs = performance.now() - queryLoadStartedAt
-    if (!query || query.userId !== context.user.$id) {
+    const [query, settingsResult] = await Promise.all([
+      databaseService.queryService.getQuery(queryId).then(result => ({
+        result,
+        elapsedMs: performance.now() - queryLoadStartedAt,
+      })),
+      resolveUserApiKey(context.user.$id),
+    ])
+    const queryLoadMs = query.elapsedMs
+    if (!query.result || query.result.userId !== context.user.$id) {
       return NextResponse.json({ error: "Query not found" }, { status: 404 })
     }
 
@@ -87,20 +149,22 @@ export const POST = withEnhancedSecurity(
     if (existing && Date.now() - existing.timestamp < EXECUTION_TTL_MS) {
       console.log(`[QueryRun] Joining existing execution for: ${queryId}`)
       try {
-        return await existing.promise
+        return buildExecutionResponse(await existing.promise)
       } catch {
         activeExecutions.delete(execKey)
       }
     }
 
-    const promise = executeQuery(context.user, query, queryId, {
+    const promise = executeQuery(context.user, query.result, queryId, {
       endpointStartedAt,
       queryLoadMs,
+      apiKey: settingsResult.apiKey,
+      settingsLoadMs: settingsResult.settingsLoadMs,
     })
     activeExecutions.set(execKey, { timestamp: Date.now(), promise })
 
     try {
-      return await promise
+      return buildExecutionResponse(await promise)
     } finally {
       activeExecutions.delete(execKey)
     }
@@ -124,25 +188,31 @@ async function executeQuery(
   user:    { $id: string },
   query:   QueryConfig,
   queryId: string,
-  routeTiming: { endpointStartedAt: number; queryLoadMs: number },
-): Promise<NextResponse> {
+  routeTiming: {
+    endpointStartedAt: number
+    queryLoadMs: number
+    apiKey: string | undefined
+    settingsLoadMs: number
+  },
+): Promise<ExecutionResultPayload> {
+  const { apiKey, settingsLoadMs } = routeTiming
   try {
     const filters = query.filters ?? {}
 
-    const settingsLoadStartedAt = performance.now()
-    const settingsRes = await databases.listDocuments(
-      DATABASE_ID,
-      COLLECTIONS.SETTINGS,
-      [Query.equal("userId", user.$id)]
-    )
-    const settingsLoadMs = performance.now() - settingsLoadStartedAt
-
-    const apiKey = settingsRes?.documents?.[0]?.apiKey as string | undefined
     if (!apiKey) {
-      return NextResponse.json(
-        { error: "Missing API key. Please add your Exa API key in Settings." },
-        { status: 400 }
-      )
+      return {
+        status: 400,
+        body: { error: "Missing API key. Please add your Exa API key in Settings." },
+        timing: {
+          queryLoadMs: routeTiming.queryLoadMs,
+          settingsLoadMs,
+          exaWallMs: 0,
+          resultProcessingMs: 0,
+          snapshotCreateMs: 0,
+          postSnapshotMs: 0,
+          handlerTotalMs: performance.now() - routeTiming.endpointStartedAt,
+        },
+      }
     }
 
     const exaClient = new ExaClient(apiKey)
@@ -263,7 +333,7 @@ async function executeQuery(
     const postSnapshotMs = performance.now() - postSnapshotStartedAt
 
     const responsePreparationStartedAt = performance.now()
-    const response = NextResponse.json({
+    const body: Record<string, unknown> = {
       success:        true,
       results:        mappedResults,
       searchTime,
@@ -279,7 +349,7 @@ async function executeQuery(
         gap:           coverageGap.gap,
         status:       coverageGap.status,
       },
-    })
+    }
     const responsePreparationMs = performance.now() - responsePreparationStartedAt
     const handlerTotalMs = performance.now() - routeTiming.endpointStartedAt
 
@@ -299,7 +369,19 @@ async function executeQuery(
       weaviateSyncAwaited: false,
     })
 
-    return response
+    return {
+      status: 200,
+      body,
+      timing: {
+        queryLoadMs: routeTiming.queryLoadMs,
+        settingsLoadMs,
+        exaWallMs,
+        resultProcessingMs,
+        snapshotCreateMs,
+        postSnapshotMs,
+        handlerTotalMs,
+      },
+    }
 
   } catch (err) {
     console.error(`[QueryRun] Execution failed for query ${queryId}:`, formatSyncError(err))
@@ -310,9 +392,18 @@ async function executeQuery(
       message.includes("Exa API Error")   ||
       message.includes("Invalid query")
 
-    return NextResponse.json(
-      { error: isUserFacing ? message : "Search execution failed. Please try again." },
-      { status: 500 }
-    )
+    return {
+      status: 500,
+      body: { error: isUserFacing ? message : "Search execution failed. Please try again." },
+      timing: {
+        queryLoadMs: routeTiming.queryLoadMs,
+        settingsLoadMs,
+        exaWallMs: 0,
+        resultProcessingMs: 0,
+        snapshotCreateMs: 0,
+        postSnapshotMs: 0,
+        handlerTotalMs: performance.now() - routeTiming.endpointStartedAt,
+      },
+    }
   }
 }

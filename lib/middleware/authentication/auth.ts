@@ -1,7 +1,12 @@
 // app/server/auth.ts
+import { cache } from "react"
 import { cookies } from "next/headers"
 import { Client, Account } from "appwrite"
 import type { Models } from "appwrite"
+import {
+  getCachedVerifiedUser,
+  setCachedVerifiedUser,
+} from "@/lib/cache/runtime-caches"
 
 // ─── Per-request Appwrite client factory ──────────────────────────────────────
 //
@@ -36,32 +41,35 @@ function isAuthError(err: unknown): boolean {
 
 // ─── getCurrentUser ───────────────────────────────────────────────────────────
 
-export async function getCurrentUser(): Promise<Models.User<Models.Preferences> | null> {
-  try {
-    const cookieStore = await cookies()
-    const raw = cookieStore.get("appwrite_jwt")?.value
+export const getCurrentUser = cache(
+  async (): Promise<Models.User<Models.Preferences> | null> => {
+    try {
+      const cookieStore = await cookies()
+      const raw = cookieStore.get("appwrite_jwt")?.value
 
-    //  Trim + minimum length check — rejects empty string
-    const jwt = raw?.trim()
-    if (!jwt || jwt.length < 10) return null
+      //  Trim + minimum length check — rejects empty string
+      const jwt = raw?.trim()
+      if (!jwt || jwt.length < 10) return null
 
-    //  No local jwtDecode() — it only decodes, never verifies the signature.
-    //    A crafted JWT with any exp would pass a local decode check.
-    //    Appwrite's account.get() is the actual authority — it rejects expired
-    //    or tampered tokens server-side. Skip the local decode entirely.
+      // Short-TTL cache of ALREADY Appwrite-verified JWTs (capped at JWT exp).
+      // Eliminates repeated remote account.get() calls across concurrent API hits.
+      const cached = getCachedVerifiedUser<Models.User<Models.Preferences>>(jwt)
+      if (cached) return cached
 
-    //  Per-request Account — isolated JWT, no shared state mutation
-    const account = createAccountForJwt(jwt)
-    const user    = await account.get()
+      //  Per-request Account — isolated JWT, no shared state mutation
+      const account = createAccountForJwt(jwt)
+      const user = await account.get()
 
-    return user
-  } catch (err) {
-    // Log unexpected errors (Appwrite down, network failure) but not
-    // normal auth failures (expired JWT, invalid token) — those are
-    // expected on every logged-out request and would spam logs
-    if (!isAuthError(err)) {
-      console.error("[getCurrentUser] Unexpected error:", err)
+      setCachedVerifiedUser(jwt, user)
+      return user
+    } catch (err) {
+      // Log unexpected errors (Appwrite down, network failure) but not
+      // normal auth failures (expired JWT, invalid token) — those are
+      // expected on every logged-out request and would spam logs
+      if (!isAuthError(err)) {
+        console.error("[getCurrentUser] Unexpected error:", err)
+      }
+      return null
     }
-    return null
-  }
-}
+  },
+)

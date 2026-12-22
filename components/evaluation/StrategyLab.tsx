@@ -365,13 +365,31 @@ export function StrategyLab({
             : {}),
         };
       }
+      const serverTiming = response.timing;
+      const recordedLatencyMs = serverTiming?.searchTotalMs ?? elapsedMs;
       setRankedUrls(urls.join("\n"));
       setResultMetadataByUrl(meta);
       setExecutionSource("native");
       setRequestedResultCount(String(limit));
-      setExecutionLatencyMs(String(elapsedMs));
+      setExecutionLatencyMs(String(recordedLatencyMs));
+      setProviderMetadata(
+        JSON.stringify({
+          timingSource: serverTiming ? "server" : "browser_fallback",
+          ...(serverTiming
+            ? {
+                embeddingMs: serverTiming.embeddingMs,
+                weaviateSearchMs: serverTiming.weaviateSearchMs,
+                searchTotalMs: serverTiming.searchTotalMs,
+              }
+            : {}),
+          browserRoundTripMs: elapsedMs,
+          sourceSnapshotCount: response.sourceSnapshotIds.length,
+        }),
+      );
       setExecutionNotice(
-        `Loaded ${urls.length} Weaviate result${urls.length === 1 ? "" : "s"} across ${response.sourceSnapshotIds.length} frozen snapshot${response.sourceSnapshotIds.length === 1 ? "" : "s"} (${elapsedMs} ms). Review and click Save Execution.`,
+        serverTiming
+          ? `Loaded ${urls.length} Weaviate result${urls.length === 1 ? "" : "s"} across ${response.sourceSnapshotIds.length} frozen snapshot${response.sourceSnapshotIds.length === 1 ? "" : "s"} — server search: ${serverTiming.searchTotalMs} ms (embed ${serverTiming.embeddingMs} ms + gRPC ${serverTiming.weaviateSearchMs} ms; browser RTT ${elapsedMs} ms). Review and click Save Execution.`
+          : `Loaded ${urls.length} Weaviate result${urls.length === 1 ? "" : "s"} across ${response.sourceSnapshotIds.length} frozen snapshot${response.sourceSnapshotIds.length === 1 ? "" : "s"} (${elapsedMs} ms browser RTT). Review and click Save Execution.`,
       );
     } catch (error) {
       setExecutionError(

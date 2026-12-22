@@ -83,10 +83,11 @@ export class EnhancedAnalyticsService extends AnalyticsService {
     timeRangeMs: number,
     queries:     QueryConfig[] = []
   ): Promise<EnhancedAnalyticsData> {
+    let snapshots: RankingSnapshot[] = []
     try {
       console.log(`[EnhancedAnalytics] Starting analysis for user: ${userId}`)
 
-      const snapshots   = await this.getSnapshotsForUser(userId, timeRangeMs)
+      snapshots         = await this.getSnapshotsForUser(userId, timeRangeMs)
       const traditional = this.calculateEnhancedAnalyticsFromSnapshots(snapshots, queries)
 
       const contentAnomalies = await this.weaviateService.detectContentAnomalies(userId, timeRangeMs)
@@ -131,7 +132,9 @@ export class EnhancedAnalyticsService extends AnalyticsService {
       }
     } catch (err) {
       console.error("[EnhancedAnalytics] Semantic analytics failed:", err)
-      const snapshots = await this.getSnapshotsForUser(userId, timeRangeMs)
+      if (!snapshots.length) {
+        snapshots = await this.getSnapshotsForUser(userId, timeRangeMs)
+      }
       const fallback  = this.calculateEnhancedAnalyticsFromSnapshots(snapshots, queries)
       return {
         ...fallback,

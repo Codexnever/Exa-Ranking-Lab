@@ -102,18 +102,22 @@ export default function EvaluationWorkspace() {
         // in flight, bail out instead of applying an out-of-date response.
         if (isStale?.()) return;
         setDetail(value);
-        const summaries = await Promise.all(
-          value.queries.map(async q => (await evaluationApi.judgments(id, q.id)).summary),
-        );
-        if (isStale?.()) return;
-        setQueryProgress(
-          Object.fromEntries(
-            value.queries.map((q, index) => [
-              q.id,
-              { accepted: summaries[index].accepted, conflicted: summaries[index].conflicted },
-            ]),
-          ),
-        );
+        if (value.queryProgress) {
+          setQueryProgress(value.queryProgress);
+        } else {
+          const summaries = await Promise.all(
+            value.queries.map(async q => (await evaluationApi.judgments(id, q.id)).summary),
+          );
+          if (isStale?.()) return;
+          setQueryProgress(
+            Object.fromEntries(
+              value.queries.map((q, index) => [
+                q.id,
+                { accepted: summaries[index].accepted, conflicted: summaries[index].conflicted },
+              ]),
+            ),
+          );
+        }
         setSelectedQueryId(current => current || value.queries[0]?.id || "");
       } catch (e) {
         if (!isStale?.()) setError(message(e));

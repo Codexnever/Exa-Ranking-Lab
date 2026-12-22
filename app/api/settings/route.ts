@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { ID, Query } from "node-appwrite"
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
+import { invalidateUserApiKey } from "@/lib/cache/runtime-caches"
 import type { SecurityContext } from "@/types/type"
 
 const VALID_API_STATUSES = new Set(["connected", "disconnected", "unknown"])
@@ -101,6 +102,7 @@ async function postSettingsHandler(request: NextRequest, context: SecurityContex
           doc.$id,
           updates
         )
+        if (submittedApiKey) invalidateUserApiKey(context.user.$id)
       }
       const nextApiKey = submittedApiKey || doc.apiKey
       return NextResponse.json({
@@ -125,6 +127,7 @@ async function postSettingsHandler(request: NextRequest, context: SecurityContex
         lastTested: b.lastTested ?? null,
       }
     )
+    invalidateUserApiKey(context.user.$id)
     return NextResponse.json({
       success: true,
       hasApiKey: true,

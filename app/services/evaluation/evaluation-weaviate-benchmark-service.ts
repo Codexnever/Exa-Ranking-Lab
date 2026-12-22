@@ -25,6 +25,23 @@ interface BenchmarkSearchProvider {
     category: undefined,
     scope: SemanticSearchScope,
   ): Promise<SearchHit[]>;
+  semanticSearchWithTiming?(
+    query: string,
+    userId: string,
+    limit: number,
+    certainty: number,
+    category: undefined,
+    scope: SemanticSearchScope,
+  ): Promise<{
+    hits: SearchHit[];
+    timing: WeaviateBenchmarkTiming;
+  }>;
+}
+
+export interface WeaviateBenchmarkTiming {
+  embeddingMs: number;
+  weaviateSearchMs: number;
+  searchTotalMs: number;
 }
 
 export interface EvaluationWeaviateBenchmarkResult {
@@ -34,6 +51,7 @@ export interface EvaluationWeaviateBenchmarkResult {
   sourceSnapshotIds: string[];
   results: SearchHit[];
   count: number;
+  timing?: WeaviateBenchmarkTiming;
 }
 
 export class EvaluationWeaviateBenchmarkService {
@@ -104,14 +122,36 @@ export class EvaluationWeaviateBenchmarkService {
       );
     }
 
-    const results = await this.weaviate.semanticSearch(
-      query.queryText,
-      userId,
-      requestedLimit,
-      0,
-      undefined,
-      { sourceQueryId: query.sourceQueryId, snapshotIds: sourceSnapshotIds },
-    );
+    const scope: SemanticSearchScope = {
+      sourceQueryId: query.sourceQueryId,
+      snapshotIds: sourceSnapshotIds,
+    };
+    let results: SearchHit[];
+    let timing: WeaviateBenchmarkTiming | undefined;
+    if (this.weaviate.semanticSearchWithTiming) {
+      const timed = await this.weaviate.semanticSearchWithTiming(
+        query.queryText,
+        userId,
+        requestedLimit,
+        0,
+        undefined,
+        scope,
+      );
+      results = timed.hits;
+      timing = timed.timing;
+    } else {
+      const startedAt = performance.now();
+      results = await this.weaviate.semanticSearch(
+        query.queryText,
+        userId,
+        requestedLimit,
+        0,
+        undefined,
+        scope,
+      );
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      timing = { embeddingMs: 0, weaviateSearchMs: elapsedMs, searchTotalMs: elapsedMs };
+    }
     return {
       datasetVersionId,
       evaluationQueryId,
@@ -119,6 +159,7 @@ export class EvaluationWeaviateBenchmarkService {
       sourceSnapshotIds,
       results,
       count: results.length,
+      timing,
     };
   }
 }

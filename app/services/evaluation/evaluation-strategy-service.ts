@@ -1979,35 +1979,39 @@ export class EvaluationStrategyService {
         )
       }
 
-      for (
-        const document of prepared.documents
-      ) {
-        await this.repository.createExecutionDocument(
-          ID.unique(),
-          {
-            executionId,
-            documentKey:
-              document.documentKey,
-            canonicalUrl:
-              document.canonicalUrl,
-            rawUrl:
-              document.rawUrl,
-            rank:
-              document.rank,
-            score:
-              document.score ===
-              null
-                ? null
-                : String(
-                    document.score,
-                  ),
-            scoreType:
-              document.scoreType,
-            title:
-              document.title,
-            domain:
-              document.domain,
-          },
+      const DOC_WRITE_CONCURRENCY = 8
+      for (let i = 0; i < prepared.documents.length; i += DOC_WRITE_CONCURRENCY) {
+        const chunk = prepared.documents.slice(i, i + DOC_WRITE_CONCURRENCY)
+        await Promise.all(
+          chunk.map((document) =>
+            this.repository.createExecutionDocument(
+              ID.unique(),
+              {
+                executionId,
+                documentKey:
+                  document.documentKey,
+                canonicalUrl:
+                  document.canonicalUrl,
+                rawUrl:
+                  document.rawUrl,
+                rank:
+                  document.rank,
+                score:
+                  document.score ===
+                  null
+                    ? null
+                    : String(
+                        document.score,
+                      ),
+                scoreType:
+                  document.scoreType,
+                title:
+                  document.title,
+                domain:
+                  document.domain,
+              },
+            ),
+          ),
         )
       }
 

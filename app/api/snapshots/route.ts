@@ -1,5 +1,5 @@
 // app/api/snapshots/route.ts
-import { type NextRequest, NextResponse } from "next/server"
+import { after, type NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { getCurrentUser } from "@/lib/middleware/authentication/auth"
 
@@ -142,13 +142,19 @@ export async function POST(request: NextRequest) {
     const ip            = request.headers.get("x-real-ip") ?? "unknown"
     const userAgentInfo = parseUserAgent(request.headers.get("x-user-agent"))
 
-    await databaseService.accessLogService.logAccess(
-      user.$id,
-      "create_snapshot",
-      { snapshotId: newSnapshot.id, queryId: newSnapshot.queryId },
-      ip,
-      userAgentInfo
-    )
+    after(async () => {
+      try {
+        await databaseService.accessLogService.logAccess(
+          user.$id,
+          "create_snapshot",
+          { snapshotId: newSnapshot.id, queryId: newSnapshot.queryId },
+          ip,
+          userAgentInfo
+        )
+      } catch (logErr) {
+        console.error("[POST /api/snapshots] Access log failed:", logErr)
+      }
+    })
 
     //  201 Created
     return NextResponse.json(newSnapshot, { status: 201 })

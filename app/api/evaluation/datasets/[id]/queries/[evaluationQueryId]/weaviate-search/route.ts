@@ -20,14 +20,18 @@ async function handler(
     }
     const rawLimit = params.get("limit");
     const limit = rawLimit === null ? 10 : Number(rawLimit);
-    return NextResponse.json(
-      await evaluationWeaviateBenchmarkService.search(
-        context.user.$id,
-        id,
-        evaluationQueryId,
-        limit,
-      ),
+    const result = await evaluationWeaviateBenchmarkService.search(
+      context.user.$id,
+      id,
+      evaluationQueryId,
+      limit,
     );
+    const headers: Record<string, string> = {};
+    if (result.timing) {
+      headers["Server-Timing"] =
+        `embed;dur=${result.timing.embeddingMs}, weaviate;dur=${result.timing.weaviateSearchMs}, search;dur=${result.timing.searchTotalMs}`;
+    }
+    return NextResponse.json(result, { headers });
   } catch (error) {
     if (error instanceof EvaluationError || error instanceof TypeError) {
       return NextResponse.json(

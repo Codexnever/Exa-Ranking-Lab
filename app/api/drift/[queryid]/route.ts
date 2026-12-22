@@ -33,14 +33,27 @@ async function getSingleDriftHandler(
     const routeStartTime = performance.now();
 
     // ─────────────────────────────────────────────────────────────────────
-    // Load query
+    // Load query and snapshots in parallel (ownership verified before use)
     // ─────────────────────────────────────────────────────────────────────
 
     const queryLoadStartedAt = performance.now();
+    const snapshotFetchStartedAt = performance.now();
 
-    const query = await databaseService.queryService.getQuery(queryid);
+    const [queryResult, snapshotsResult] = await Promise.all([
+      databaseService.queryService.getQuery(queryid).then((value) => ({
+        value,
+        elapsedMs: performance.now() - queryLoadStartedAt,
+      })),
+      databaseService.snapshotService
+        .getSnapshots(queryid, userId)
+        .then((value) => ({
+          value,
+          elapsedMs: performance.now() - snapshotFetchStartedAt,
+        })),
+    ]);
 
-    const queryLoadMs = performance.now() - queryLoadStartedAt;
+    const query = queryResult.value;
+    const queryLoadMs = queryResult.elapsedMs;
 
     if (!query) {
       return NextResponse.json(
@@ -66,17 +79,8 @@ async function getSingleDriftHandler(
       );
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // Load snapshots
-    // ─────────────────────────────────────────────────────────────────────
-
-    const snapshotFetchStartedAt = performance.now();
-
-    const snapshots =
-      await databaseService.snapshotService.getSnapshots(queryid, userId);
-
-    const snapshotFetchMs =
-      performance.now() - snapshotFetchStartedAt;
+    const snapshots = snapshotsResult.value;
+    const snapshotFetchMs = snapshotsResult.elapsedMs;
 
     console.log(
       `[Drift API] Found ${snapshots.length} snapshots for query ${queryid}`
@@ -87,30 +91,38 @@ async function getSingleDriftHandler(
     // ─────────────────────────────────────────────────────────────────────
 
     if (snapshots.length < 2) {
-      return NextResponse.json({
-        queryId: queryid,
-        queryName: query.name,
-        driftTimeline: [],
-        averageDrift: 0,
-        maxDrift: 0,
-        latestDrift: 0,
-        stability: "stable" as const,
-        driftTrend: "stable" as const,
-        totalContentChanges: 0,
-        averageCacheHitRate: 0,
-        totalResultsCompared: 0,
-        contentStabilityRate: 0,
-        totalProcessingTime: 0,
-        routeProcessingTime: performance.now() - routeStartTime,
-        metadata: {
-          snapshotsAnalyzed: snapshots.length,
-          processingTime: performance.now() - routeStartTime,
-          timestamp: new Date().toISOString(),
-          message:
-            `Insufficient snapshots: found ${snapshots.length}, ` +
-            `need at least 2 for drift analysis`,
+      const totalMs = performance.now() - routeStartTime;
+      return NextResponse.json(
+        {
+          queryId: queryid,
+          queryName: query.name,
+          driftTimeline: [],
+          averageDrift: 0,
+          maxDrift: 0,
+          latestDrift: 0,
+          stability: "stable" as const,
+          driftTrend: "stable" as const,
+          totalContentChanges: 0,
+          averageCacheHitRate: 0,
+          totalResultsCompared: 0,
+          contentStabilityRate: 0,
+          totalProcessingTime: 0,
+          routeProcessingTime: totalMs,
+          metadata: {
+            snapshotsAnalyzed: snapshots.length,
+            processingTime: totalMs,
+            timestamp: new Date().toISOString(),
+            message:
+              `Insufficient snapshots: found ${snapshots.length}, ` +
+              `need at least 2 for drift analysis`,
+          },
         },
-      });
+        {
+          headers: {
+            "Server-Timing": `query;dur=${queryLoadMs.toFixed(1)}, snapshots;dur=${snapshotFetchMs.toFixed(1)}, drift;dur=0.0, total;dur=${totalMs.toFixed(1)}`,
+          },
+        }
+      );
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -241,28 +253,35 @@ async function getSingleDriftHandler(
     // Response
     // ─────────────────────────────────────────────────────────────────────
 
-    return NextResponse.json({
-      ...driftResult,
+    return NextResponse.json(
+      {
+        ...driftResult,
 
-      // Per-request cache metric.
-      // This replaces the global L1 cache hit rate returned by analyzeDrift.
-      averageCacheHitRate: requestCacheHitRate,
+        // Per-request cache metric.
+        // This replaces the global L1 cache hit rate returned by analyzeDrift.
+        averageCacheHitRate: requestCacheHitRate,
 
-      // Full HTTP request timing.
-      routeProcessingTime,
+        // Full HTTP request timing.
+        routeProcessingTime,
 
-      metadata: {
-        snapshotsAnalyzed: snapshots.length,
+        metadata: {
+          snapshotsAnalyzed: snapshots.length,
 
-        processingTime: routeProcessingTime,
+          processingTime: routeProcessingTime,
 
-        timestamp: new Date().toISOString(),
+          timestamp: new Date().toISOString(),
 
-        queryId: queryid,
+          queryId: queryid,
 
-        userId,
+          userId,
+        },
       },
-    });
+      {
+        headers: {
+          "Server-Timing": `query;dur=${queryLoadMs.toFixed(1)}, snapshots;dur=${snapshotFetchMs.toFixed(1)}, drift;dur=${driftCalculationMs.toFixed(1)}, total;dur=${routeProcessingTime.toFixed(1)}`,
+        },
+      }
+    );
   } catch (error) {
     console.error(
       `[Drift API] Failed to analyze drift for query ${queryid}:`,

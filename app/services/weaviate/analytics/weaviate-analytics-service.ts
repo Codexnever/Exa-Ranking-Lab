@@ -135,8 +135,8 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     queries: QueryConfig[] = [],
   ): Promise<WeaviateAnalyticsData> {
     try {
-      const { snapshots, nextCursor = null } =
-        await this.exportSnapshotsFromWeaviate(userId, timeRangeMs)
+      const { snapshots, nextCursor = null, rawObjects } =
+        await this.exportSnapshotsFromWeaviate(userId, timeRangeMs, 1000)
 
       if (!snapshots.length) {
         console.warn("[WeaviateAnalyticsService] No snapshots for analysis")
@@ -149,11 +149,11 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       const performanceData = fixHourlyStats(unified.performanceData)
       const topPerformingQueries = fixTopPerformingQueries(unified.topPerformingQueries)
 
-      // FIX: Promise.allSettled instead of Promise.all so that one Weaviate
-      // failure does not silence the other two independent enrichment calls.
+      // Reuse the single vector-bearing gRPC fetch across anomalies and clustering
+      // instead of transferring the same 768-dim vectors 3 separate times.
       const [anomalyResult, clusterResult, evolutionResult] = await Promise.allSettled([
-        this.weaviate.detectContentAnomalies(userId, timeRangeMs),
-        this.analyzeSemanticClusters(userId, timeRangeMs),
+        this.weaviate.detectContentAnomalies(userId, timeRangeMs, rawObjects),
+        this.analyzeSemanticClusters(userId, timeRangeMs, rawObjects),
         this.analyzeContentEvolution(userId, timeRangeMs, snapshots),
       ])
 
@@ -251,7 +251,11 @@ export class WeaviateAnalyticsService extends AnalyticsService {
     userId: string,
     timeRangeMs: number,
     limit = 300,
-  ): Promise<{ snapshots: RankingSnapshot[]; nextCursor: string | null }> {
+  ): Promise<{
+    snapshots: RankingSnapshot[]
+    nextCursor: string | null
+    rawObjects: Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>
+  }> {
     try {
       await this.weaviate.initialize()
 
@@ -283,7 +287,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         ...obj.properties,
         _additional: { id: obj.id, vector: obj.vector },
       }))
-      if (!items.length) return { snapshots: [], nextCursor: null }
+      if (!items.length) return { snapshots: [], nextCursor: null, rawObjects: [] }
 
       // Group by snapshotId (or queryId+day as fallback)
       const groups = new Map<string, any[]>()
@@ -341,7 +345,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
       const lastId = items[items.length - 1]?._additional?.id ?? null
       const nextCursor = canUseAfterCursor(where) ? lastId : null
 
-      return { snapshots, nextCursor }
+      return { snapshots, nextCursor, rawObjects: objects }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error("[WeaviateAnalyticsService] exportSnapshotsFromWeaviate error:", msg)
@@ -353,7 +357,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         )
       }
 
-      return { snapshots: [], nextCursor: null }
+      return { snapshots: [], nextCursor: null, rawObjects: [] }
     }
   }
 
@@ -368,41 +372,51 @@ export class WeaviateAnalyticsService extends AnalyticsService {
   private async analyzeSemanticClusters(
     userId: string,
     timeRangeMs: number,
+    preloadedObjects?: Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>,
   ): Promise<any[]> {
     try {
-      await this.weaviate.initialize()
-
-      const batchSize = 150
       const allItems: any[] = []
-      let offset = 0
-
-      while (true) {
-        // FIX: hard ceiling — never exceed Weaviate's queryMaximumResults cap
-        if (offset >= WEAVIATE_MAX_OFFSET) {
-          console.warn(
-            `[WeaviateAnalyticsService] Cluster fetch reached offset cap (${WEAVIATE_MAX_OFFSET}). ` +
-            "Results are a sample. Consider narrowing the time range or switching to cursor pagination.",
-          )
-          break
+      if (preloadedObjects) {
+        for (const obj of preloadedObjects) {
+          allItems.push({
+            ...obj.properties,
+            _additional: { vector: obj.vector },
+          })
         }
+      } else {
+        await this.weaviate.initialize()
 
-        const objects = await this.weaviate.fetchSearchResults({
-          userId,
-          timeRangeMs,
-          limit: batchSize,
-          offset,
-          returnProperties: ["queryId", "title", "snippet", "url"],
-          includeVector: true,
-        })
+        const batchSize = 150
+        let offset = 0
 
-        const batch: any[] = objects.map(obj => ({
-          ...obj.properties,
-          _additional: { vector: obj.vector },
-        }))
-        allItems.push(...batch)
+        while (true) {
+          // FIX: hard ceiling — never exceed Weaviate's queryMaximumResults cap
+          if (offset >= WEAVIATE_MAX_OFFSET) {
+            console.warn(
+              `[WeaviateAnalyticsService] Cluster fetch reached offset cap (${WEAVIATE_MAX_OFFSET}). ` +
+              "Results are a sample. Consider narrowing the time range or switching to cursor pagination.",
+            )
+            break
+          }
 
-        if (batch.length < batchSize) break   // last page
-        offset += batchSize
+          const objects = await this.weaviate.fetchSearchResults({
+            userId,
+            timeRangeMs,
+            limit: batchSize,
+            offset,
+            returnProperties: ["queryId", "title", "snippet", "url"],
+            includeVector: true,
+          })
+
+          const batch: any[] = objects.map(obj => ({
+            ...obj.properties,
+            _additional: { vector: obj.vector },
+          }))
+          allItems.push(...batch)
+
+          if (batch.length < batchSize) break   // last page
+          offset += batchSize
+        }
       }
 
       if (allItems.length < 3) return []

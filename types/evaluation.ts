@@ -111,6 +111,7 @@ export interface QueryFoundationReadiness {
 export interface EvaluationDatasetDetail {
   dataset: EvaluationDatasetVersion
   queries: EvaluationQuery[]
+  queryProgress?: Record<string, { accepted: number; conflicted: number }>
   readiness: QueryFoundationReadiness
 }
 

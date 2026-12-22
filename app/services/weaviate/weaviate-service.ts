@@ -1323,9 +1323,33 @@ export class WeaviateService {
     category?: ExaCategory,
     scope?: SemanticSearchScope,
   ): Promise<SearchHit[]> {
+    const { hits } = await this.semanticSearchWithTiming(
+      query,
+      userId,
+      limit,
+      certainty,
+      category,
+      scope,
+    )
+    return hits
+  }
+
+  async semanticSearchWithTiming(
+    query: string,
+    userId: string,
+    limit = 20,
+    certainty = 0.7,
+    category?: ExaCategory,
+    scope?: SemanticSearchScope,
+  ): Promise<{
+    hits: SearchHit[]
+    timing: { embeddingMs: number; weaviateSearchMs: number; searchTotalMs: number }
+  }> {
     if (!this.isConnected) await this.initialize()
 
+    const embeddingStartedAt = performance.now()
     const qVec = await this.getEmbedding(query)
+    const embeddingMs = Math.round(performance.now() - embeddingStartedAt)
 
     // Historical storage remains broad. Benchmark callers add an explicit
     // source-query + frozen snapshot scope without changing analytics queries.
@@ -1358,6 +1382,7 @@ export class WeaviateService {
       )
     }
 
+    const searchStartedAt = performance.now()
     const result = await this.withRetry(
       () =>
         collection.query.nearVector(qVec, {
@@ -1380,6 +1405,7 @@ export class WeaviateService {
         }),
       "semantic search"
     )
+    const weaviateSearchMs = Math.round(performance.now() - searchStartedAt)
 
     const hits = result.objects.map(obj => {
       const it = obj.properties as Record<string, any>
@@ -1399,7 +1425,14 @@ export class WeaviateService {
     })
 
     // Preserve native Weaviate order and deduplicate before the final limit.
-    return takeUniqueCanonicalSearchHits(hits, limit)
+    return {
+      hits: takeUniqueCanonicalSearchHits(hits, limit),
+      timing: {
+        embeddingMs,
+        weaviateSearchMs,
+        searchTotalMs: embeddingMs + weaviateSearchMs,
+      },
+    }
   }
 
   async findSimilarQueries(queryId: string, limit = 5, userId?: string): Promise<SimilarQuery[]> {
@@ -1467,16 +1500,23 @@ export class WeaviateService {
     })
   }
 
-  async detectContentAnomalies(userId: string, timeRangeMs: number): Promise<any[]> {
-    if (!this.isConnected) await this.initialize()
-
-    const objects = await this.fetchSearchResults({
-      userId,
-      timeRangeMs,
-      limit: 1000,
-      returnProperties: ["url", "title", "snippet", "position", "timestamp", "queryId"],
-      includeVector: true,
-    })
+  async detectContentAnomalies(
+    userId: string,
+    timeRangeMs: number,
+    preloadedObjects?: Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>,
+  ): Promise<any[]> {
+    const objects =
+      preloadedObjects ??
+      (await (async () => {
+        if (!this.isConnected) await this.initialize()
+        return this.fetchSearchResults({
+          userId,
+          timeRangeMs,
+          limit: 1000,
+          returnProperties: ["url", "title", "snippet", "position", "timestamp", "queryId"],
+          includeVector: true,
+        })
+      })())
 
     const rows = objects.map(obj => ({
       ...obj.properties,

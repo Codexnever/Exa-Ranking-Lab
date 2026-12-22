@@ -1,5 +1,5 @@
 // app/api/queries/route.ts
-import { type NextRequest, NextResponse } from "next/server"
+import { after, type NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { getCurrentUser } from "@/lib/middleware/authentication/auth"
 import {
@@ -158,13 +158,19 @@ export async function POST(request: NextRequest) {
     const ip = request.headers.get("x-real-ip") ?? "unknown"
     const userAgentInfo = parseUserAgent(request.headers.get("x-user-agent"))
 
-    await databaseService.accessLogService.logAccess(
-      user.$id,
-      "create_query",
-      { queryId: query.id, name: query.name, category: query.category },
-      ip,
-      userAgentInfo
-    )
+    after(async () => {
+      try {
+        await databaseService.accessLogService.logAccess(
+          user.$id,
+          "create_query",
+          { queryId: query.id, name: query.name, category: query.category },
+          ip,
+          userAgentInfo
+        )
+      } catch (logErr) {
+        console.error("[POST /api/queries] Access log failed:", logErr)
+      }
+    })
 
     return NextResponse.json(query, { status: 201 })
   } catch (err) {
