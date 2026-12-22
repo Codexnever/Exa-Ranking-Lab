@@ -26,16 +26,24 @@ async function getDriftHandler(request: NextRequest, context: SecurityContext) {
     console.log(`[Drift API] Found ${queries.length} queries, ${snapshots.length} snapshots`);
 
     if (queries.length === 0) {
-      return NextResponse.json({
-        results: [],
-        metadata: {
-          totalQueries: 0,
-          totalSnapshots: snapshots.length,
-          processingTime: 0,
-          timestamp: new Date().toISOString(),
-          message: "No queries found for analysis"
+      const totalMs = performance.now() - startTime;
+      return NextResponse.json(
+        {
+          results: [],
+          metadata: {
+            totalQueries: 0,
+            totalSnapshots: snapshots.length,
+            processingTime: totalMs,
+            timestamp: new Date().toISOString(),
+            message: "No queries found for analysis"
+          }
+        },
+        {
+          headers: {
+            "Server-Timing": `fetch;dur=${snapshotFetchMs.toFixed(1)}, drift;dur=0.0, total;dur=${totalMs.toFixed(1)}`,
+          },
         }
-      });
+      );
     }
 
     //  Enhanced drift analysis with performance metrics
@@ -68,16 +76,23 @@ async function getDriftHandler(request: NextRequest, context: SecurityContext) {
       redisFailures: cacheAfter.redisFailures - cacheBefore.redisFailures,
     });
 
-    return NextResponse.json({
-      results: driftResults,
-      metadata: {
-        totalQueries: queries.length,
-        totalSnapshots: snapshots.length,
-        processingTime: totalProcessingTime,
-        timestamp: new Date().toISOString(),
-        userId: userId, // Include for debugging
+    return NextResponse.json(
+      {
+        results: driftResults,
+        metadata: {
+          totalQueries: queries.length,
+          totalSnapshots: snapshots.length,
+          processingTime: totalProcessingTime,
+          timestamp: new Date().toISOString(),
+          userId: userId, // Include for debugging
+        }
+      },
+      {
+        headers: {
+          "Server-Timing": `fetch;dur=${snapshotFetchMs.toFixed(1)}, drift;dur=${driftCalculationMs.toFixed(1)}, total;dur=${totalProcessingTime.toFixed(1)}`,
+        },
       }
-    });
+    );
 
   } catch (error) {
     console.error("[Drift API] Failed to analyze drift:", error);

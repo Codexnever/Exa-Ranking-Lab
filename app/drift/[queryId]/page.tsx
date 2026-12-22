@@ -70,9 +70,9 @@ const EMBEDDING_MODE_LABELS: Record<string, { label: string; color: string }> = 
 export default function QueryDriftPage({
   params,
 }: {
-  params: Promise<{ queryId: string }>
+  params: Promise<{ queryid: string }>
 }) {
-  const { queryId } = use(params);
+  const { queryid: queryId } = use(params);
   const router      = useRouter();
   const { userId, initializing }  = useAuth();
 

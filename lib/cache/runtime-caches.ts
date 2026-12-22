@@ -7,7 +7,7 @@ interface CacheEntry<T> {
 
 const MAX_CACHE_ENTRIES = 500
 const DEFAULT_USER_CACHE_TTL_MS = 45_000
-const DEFAULT_API_KEY_CACHE_TTL_MS = 60_000
+const DEFAULT_API_KEY_CACHE_TTL_MS = 300_000
 
 const verifiedUserCache = new Map<string, CacheEntry<unknown>>()
 const userApiKeyCache = new Map<string, CacheEntry<string>>()

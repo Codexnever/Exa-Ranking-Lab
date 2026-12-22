@@ -1,5 +1,5 @@
 // app/api/queries/[id]/run/route.ts
-import { type NextRequest, NextResponse } from "next/server"
+import { after, type NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
 import { ExaClient } from "@/app/server/exa/exa-client"
@@ -329,7 +329,13 @@ async function executeQuery(
       })
 
     const postSnapshotStartedAt = performance.now()
-    await databaseService.queryService.updateQuery(query.id, { lastRun: new Date() })
+    after(async () => {
+      try {
+        await databaseService.queryService.updateQuery(query.id, { lastRun: new Date() })
+      } catch (err) {
+        console.error(`[QueryRun] Failed to update lastRun for query ${query.id}:`, formatSyncError(err))
+      }
+    })
     const postSnapshotMs = performance.now() - postSnapshotStartedAt
 
     const responsePreparationStartedAt = performance.now()
