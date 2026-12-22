@@ -14,6 +14,7 @@ export default defineConfig([
     "node_modules/**",
     "out/**",
     "build/**",
+    "worktrees/**",
   ]),
   {
     // Existing application debt is surfaced without blocking the v1 release.

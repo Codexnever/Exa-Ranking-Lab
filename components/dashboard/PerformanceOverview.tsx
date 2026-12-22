@@ -44,46 +44,13 @@ export default function PerformanceOverview({
   snapshots = [],
   isLoading = false
 }: PerformanceOverviewProps) {
-  if (isLoading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5" />
-            Performance Overview
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-4 md:grid-cols-3">
-            {[...Array(3)].map((_, i) => (
-              <div key={i} className="text-center p-4 border rounded-lg">
-                <div className="h-8 w-16 bg-gray-200 rounded animate-pulse mx-auto mb-2"></div>
-                <div className="h-4 w-24 bg-gray-200 rounded animate-pulse mx-auto mb-1"></div>
-                <div className="h-3 w-32 bg-gray-200 rounded animate-pulse mx-auto"></div>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    )
-  }
-
   // ✅ Array.isArray guard — the default param only covers explicit
   // `undefined`; an explicit `null` passed by a caller would bypass it
   // and crash every computation below.
-  const safeSnapshots = Array.isArray(snapshots) ? snapshots : []
-
-  const totalSnapshots = safeSnapshots.length
-  // ✅ `s.results.length` guarded — a malformed snapshot with missing
-  // `results` previously threw here and crashed the whole component.
-  const successfulSnapshots = safeSnapshots.filter(
-    s => Array.isArray(s?.results) && s.results.length > 0
-  ).length
-  const successRate = totalSnapshots > 0 ? (successfulSnapshots / totalSnapshots) * 100 : 0
-
-  const avgResponseTime = totalSnapshots > 0
-    ? safeSnapshots.reduce((sum, s) => sum + (Number(s?.metadata?.responseTime) || 0), 0) / totalSnapshots
-    : 0
+  const safeSnapshots = useMemo(
+    () => (Array.isArray(snapshots) ? snapshots : []),
+    [snapshots]
+  )
 
   // ✅ Now uses the shared, guarded helper instead of duplicated inline logic
   const avgPosition = useMemo(
@@ -108,6 +75,42 @@ export default function PerformanceOverview({
     // Positive means improvement (lower position numbers = better rank)
     return olderAvg - recentAvg
   }, [safeSnapshots])
+
+  if (isLoading) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <BarChart3 className="h-5 w-5" />
+            Performance Overview
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-4 md:grid-cols-3">
+            {[...Array(3)].map((_, i) => (
+              <div key={i} className="text-center p-4 border rounded-lg">
+                <div className="h-8 w-16 bg-gray-200 rounded animate-pulse mx-auto mb-2"></div>
+                <div className="h-4 w-24 bg-gray-200 rounded animate-pulse mx-auto mb-1"></div>
+                <div className="h-3 w-32 bg-gray-200 rounded animate-pulse mx-auto"></div>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const totalSnapshots = safeSnapshots.length
+  // ✅ `s.results.length` guarded — a malformed snapshot with missing
+  // `results` previously threw here and crashed the whole component.
+  const successfulSnapshots = safeSnapshots.filter(
+    s => Array.isArray(s?.results) && s.results.length > 0
+  ).length
+  const successRate = totalSnapshots > 0 ? (successfulSnapshots / totalSnapshots) * 100 : 0
+
+  const avgResponseTime = totalSnapshots > 0
+    ? safeSnapshots.reduce((sum, s) => sum + (Number(s?.metadata?.responseTime) || 0), 0) / totalSnapshots
+    : 0
 
   return (
     <Card>

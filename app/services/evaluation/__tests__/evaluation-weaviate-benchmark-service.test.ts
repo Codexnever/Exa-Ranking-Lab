@@ -20,7 +20,7 @@ class Judgments {
       sourceSnapshotIds: ["snapshot-new"],
     },
   ];
-  async getAcceptedJudgmentsForEvaluationQuery() {
+  async listAcceptedJudgments() {
     return this.values;
   }
 }
