@@ -85,9 +85,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="font-sans antialiased h-full">
 
         {/*
-          Small-screen notice (CSS-only below `md`, hidden on desktop):
-          dashboards/tables need a wider workspace. Dismissible via
-          "Continue anyway" inside the component.
+          Desktop-only notice (CSS-only below `md`, hidden on desktop):
+          dashboards/tables need a wider workspace, so small screens get
+          a hard block with no bypass.
         */}
         <MobileNotice />
 
