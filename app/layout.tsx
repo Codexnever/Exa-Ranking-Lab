@@ -18,6 +18,7 @@ import "../styles/globals.css"
 import { AuthProvider } from "@/lib/middleware/authentication/auth-context"
 import { AuthGate } from "@/components/security/auth-gate"
 import { AppShell } from "@/components/app-shell"
+import { MobileNotice } from "@/components/mobile-notice"
 import { Toaster } from "sonner"
 
 // ─── Metadata (App Router way — replaces next/head) ──────────────────────────
@@ -71,7 +72,7 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.ico" },
 }
 
-// ─── Root Layout ──────────────────────────────────────────────────────────────
+// ─── Root Layout ─────────────────────────────────────────────────────────────
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="h-full">
@@ -82,6 +83,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="dns-prefetch" href="https://vercel.com" />
       </head>
       <body className="font-sans antialiased h-full">
+
+        {/*
+          Small-screen notice (CSS-only below `md`, hidden on desktop):
+          dashboards/tables need a wider workspace. Dismissible via
+          "Continue anyway" inside the component.
+        */}
+        <MobileNotice />
 
         {/*
           Provider order (inside-out):
