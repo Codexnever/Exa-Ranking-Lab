@@ -32,20 +32,17 @@ export function RealTimeProvider({ children }: RealTimeProviderProps) {
       const timer = setTimeout(() => {
         setSubscriptionsReady(true);
         recordActivity('provider-init');
-        console.log('[RealTimeProvider] Subscriptions initialized for user:', userId);
       }, 500);
       
       return () => clearTimeout(timer);
     } else {
       setSubscriptionsReady(false);
-      console.log('[RealTimeProvider] User logged out, subscriptions disabled');
     }
   }, [userId, recordActivity]);
 
   // Optional: Show connection status indicator
   useEffect(() => {
     if (subscriptionsReady) {
-      console.log('[RealTimeProvider] All real-time subscriptions are active');
     }
   }, [subscriptionsReady]);
 

@@ -111,10 +111,6 @@ export async function login(email: string, password: string) {
 
     // ✅ Log only safe session metadata — never the full session object
     //    which contains providerAccessToken and other credentials
-    console.log("[Appwrite] Login successful:", {
-      userId: session.userId,
-      expire: session.expire,
-    })
 
     return session
   } catch (err: any) {
@@ -148,7 +144,6 @@ export async function register(email: string, password: string, name: string) {
 export async function logout() {
   //  Throws on failure so auth-context.logoutFn can show the error toast
   await account.deleteSession("current")
-  console.log("[Appwrite] Logged out")
 }
 
 export async function getCurrentAccount() {

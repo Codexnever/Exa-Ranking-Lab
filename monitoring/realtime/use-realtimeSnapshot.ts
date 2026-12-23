@@ -25,7 +25,6 @@ export function useRealTimeSnapshots() {
 
     const setupSubscription = async () => {
       try {
-        console.log('[RealTime] Setting up snapshots subscription for user:', userId);
         
         unsubscribe = client.subscribe(
           `databases.${DATABASE_ID}.collections.${COLLECTIONS.SNAPSHOTS}.documents`,
@@ -34,18 +33,15 @@ export function useRealTimeSnapshots() {
             const startTime = Date.now();
             
             try {
-              console.log("[Real-Time] Snapshot events:", payload.events);
 
               const document = payload.payload as RankingSnapshot;
               if (!document?.userId || document.userId !== userId) {
-                console.log('[RealTime] Ignoring snapshot event for different user:', document?.userId);
                 return;
               }
 
               if (payload.events?.includes('database.documents.create') || 
                   payload.events?.includes('database.documents.update')) {
                 
-                console.log('[RealTime] Processing snapshot event for:', document.id);
                 
                 // ✅ Refresh both paginated and complete datasets
                 const timer = setTimeout(async () => {
@@ -58,7 +54,6 @@ export function useRealTimeSnapshots() {
                       pagination.itemsPerPage, 
                       userId
                     );
-                    console.log("[Real-Time] Snapshots refreshed successfully");
                   } catch (error) {
                     console.error("[Real-Time] Failed to refresh snapshots:", error);
                   }
@@ -82,7 +77,6 @@ export function useRealTimeSnapshots() {
         // ✅ Record successful subscription setup
         recordActivity('snapshots-subscription');
         reconnectAttempts = 0;
-        console.log('[RealTime] Snapshots subscription established');
         
       } catch (error) {
         console.error("[Real-Time] Snapshot subscription setup failed:", error);
@@ -94,7 +88,6 @@ export function useRealTimeSnapshots() {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000); // Max 30 seconds
         reconnectTimer = setTimeout(() => {
           if (userId) {
-            console.log(`[RealTime] Retrying snapshots subscription (attempt ${reconnectAttempts + 1})...`);
             setupSubscription();
           }
         }, delay);
@@ -113,7 +106,6 @@ export function useRealTimeSnapshots() {
       if (unsubscribe) {
         try {
           unsubscribe();
-          console.log('[RealTime] Snapshots subscription cleaned up');
         } catch (error) {
           console.error("[Real-Time] Snapshots cleanup error:", error);
         }

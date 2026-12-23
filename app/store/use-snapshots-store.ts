@@ -87,11 +87,9 @@ export const useSnapshotsStore = create<SnapshotsStore>()(
        * Only clears allSnapshots if the fetch succeeds.
        */
       forceRefresh: async (userId: string) => {
-        console.log("[SnapshotsStore] Force refresh for user:", userId)
         try {
           await get().fetchAllSnapshots(userId)
           set({ isHydrated: true })
-          console.log("[SnapshotsStore] Force refresh complete")
         } catch (err) {
           const message = err instanceof Error ? err.message : "Failed to refresh data"
           console.error("[SnapshotsStore] Force refresh failed:", err)
@@ -176,7 +174,6 @@ export const useSnapshotsStore = create<SnapshotsStore>()(
             lastFetch:          Date.now(),
             lastUserId:         userId ?? null,
           })
-          console.log(`[SnapshotsStore] Stored ${sorted.length} snapshots`)
         } catch (err) {
           if (requestSequence !== analyticsFetchSequence) return
           const message = err instanceof Error ? err.message : "Failed to fetch analytics snapshots"
@@ -295,10 +292,6 @@ export const useSnapshotsStore = create<SnapshotsStore>()(
       }),
 
       onRehydrateStorage: () => (state) => {
-        console.log("[SnapshotsStore] Rehydrated:", {
-          snapshots: state?.allSnapshots?.length ?? 0,
-          lastUserId: state?.lastUserId,
-        })
         //  Guard — setHydrated may not exist on malformed persisted state
         if (state && typeof state.setHydrated === "function") {
           state.setHydrated()

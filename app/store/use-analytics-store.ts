@@ -134,7 +134,6 @@ export const useAnalyticsStore = create<AnalyticsStore>()(
         if (source === current) return
         ++analyticsRequestSequence
         completedRequestKey = null
-        console.log(`[AnalyticsStore] Switching source: ${current} → ${source}`)
         set({ dataSource: source, analytics: null, lastCalculationHash: "" })
       },
 
@@ -439,7 +438,6 @@ export const useAnalyticsStore = create<AnalyticsStore>()(
 
       onRehydrateStorage: () => (state) => {
         if (state) {
-          console.log("[AnalyticsStore] Rehydrated from storage")
         }
       },
     }

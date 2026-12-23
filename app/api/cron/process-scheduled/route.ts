@@ -236,13 +236,11 @@ async function executeOneQuery(
   snapshotId?: string
   error?:      string
 }> {
-  console.log(`[Cron:Query] ▶ Starting query "${query.name}" (${query.id})`)
 
   try {
     const filters   = query.filters ?? {}
     const exaClient = new ExaClient(apiKey)
 
-    console.log(`[Cron:Query] Calling Exa for "${query.name}" — numResults=${filters.numResults}, category=${query.category}`)
 
     const exaResults = await withRetry(`Exa search for "${query.name}"`, () => exaClient.search({
       query:          query.query,
@@ -255,7 +253,6 @@ async function executeOneQuery(
     }))
 
     const { responseTime, searchTime } = exaResults
-    console.log(`[Cron:Query]  Exa returned ${exaResults?.results?.length ?? 0} results for "${query.name}" in ${searchTime ?? responseTime}ms`)
 
     const mappedResults: SearchResult[] = (exaResults?.results ?? []).map((r: any, idx: number) => {
       const title    = r.title   ?? ""
@@ -294,9 +291,7 @@ async function executeOneQuery(
     const configHash  = computeConfigHash(query)
     const coverageGap = computeCoverageGap(filters.numResults ?? 50, mappedResults.length)
 
-    console.log(`[Cron:Query] Coverage for "${query.name}": ${coverageGap.numReturned}/${coverageGap.numRequested} (${coverageGap.status}) | configHash=${configHash}`)
 
-    console.log(`[Cron:Query] Creating snapshot for "${query.name}"...`)
     const snapshot = await databaseService.snapshotService.createSnapshot({
       queryId:  query.id,
       userId:   query.userId,
@@ -317,19 +312,16 @@ async function executeOneQuery(
       timestamp: new Date(),
     })
 
-    console.log(`[Cron:Query] Snapshot created: ${snapshot.id} for "${query.name}"`)
 
     // Weaviate sync — fire-and-forget
     getWeaviateService()
       .then(w => {
-        console.log(`[Cron:Weaviate] Syncing snapshot ${snapshot.id} for "${query.name}"`)
         return w.initialize().then(() => w.syncSnapshot(snapshot))
       })
-      .then(() => console.log(`[Cron:Weaviate]  Sync complete for "${query.name}"`))
+      .then(() => undefined)
       .catch(err => console.error(`[Cron:Weaviate] ❌ Sync failed for "${query.name}": ${formatError(err)}`))
 
     await databaseService.queryService.updateQuery(query.id, { lastRun: new Date() })
-    console.log(`[Cron:Query]  Updated lastRun for "${query.name}"`)
 
     return {
       queryId: query.id,
@@ -356,22 +348,13 @@ async function handler(request: NextRequest) {
   const startTime = Date.now()
 
   // ── STEP 1: Log that the route was actually hit ───────────────────────────
-  console.log(`\n${"=".repeat(60)}`)
-  console.log(`[Cron] 🚀 Route hit — runId=${runId}`)
-  console.log(`[Cron] Method: ${request.method}`)
-  console.log(`[Cron] URL path: ${request.nextUrl.pathname}`)
-  console.log(`[Cron] Time: ${new Date().toISOString()}`)
-  console.log(`[Cron] Auth header present: ${Boolean(request.headers.get("authorization"))}`)
   // (CRON_SECRET presence intentionally not logged)
-  console.log(`[Cron] NODE_ENV: ${process.env.NODE_ENV}`)
-  console.log(`${"=".repeat(60)}\n`)
 
   // ── STEP 2: Auth check ────────────────────────────────────────────────────
   if (!(await isAuthorized(request))) {
     console.error(`[Cron]  Unauthorized — returning 401`)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
-  console.log(`[Cron]  Authorization passed`)
 
   const releaseLock = await acquireRunLock()
   if (!releaseLock) {
@@ -393,7 +376,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
 
   try {
     // ── STEP 3: Fetch all scheduled queries ──────────────────────────────────
-    console.log(`[Cron] Fetching all scheduled queries from Appwrite...`)
     const triggerUserId = request.headers.get("x-trigger-user-id")
     const allScheduled = await databaseService.queryService.getAllScheduledQueries()
 
@@ -404,21 +386,17 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
       ? allScheduled.filter(query => query.userId === triggerUserId)
       : allScheduled
 
-    console.log(`[Cron] Total scheduled queries found: ${scheduled.length}`)
 
     if (scheduled.length > 0) {
       scheduled.forEach(q => {
-        console.log(`[Cron]   • "${q.name}" (${q.id}) | enabled=${q.schedule?.enabled} | freq=${q.schedule?.frequency} | lastRun=${q.lastRun ?? "never"}`)
       })
     } else {
-      console.log(`[Cron] ⚠️  No queries found with schedule.enabled=true in Appwrite`)
     }
 
     // ── STEP 4: Filter which are due ─────────────────────────────────────────
     const now = Date.now()
     let due   = scheduled.filter(q => isQueryDue(q, now))
 
-    console.log(`\n[Cron] Due queries: ${due.length} of ${scheduled.length} scheduled`)
 
     if (due.length === 0 && scheduled.length > 0) {
       scheduled.forEach(q => {
@@ -429,12 +407,10 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
           : q.schedule?.frequency === "weekly" ? 10080
           : 0
 
-        console.log(`[Cron]   • "${q.name}": ran ${diffMins}min ago, needs ${freqNeeded}min interval → ${diffMins >= freqNeeded ? "DUE" : "not due yet"}`)
       })
     }
 
     if (due.length === 0) {
-      console.log(`[Cron] No queries due this run. Returning early.`)
       return NextResponse.json({
         success: true,
         message: "No queries due",
@@ -451,7 +427,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
       .sort((a, b) => overdueSortKey(a) - overdueSortKey(b))
       .slice(0, MAX_QUERIES_PER_RUN)
 
-    console.log(`[Cron] Processing ${due.length} due queries (capped at ${MAX_QUERIES_PER_RUN})`)
 
     // ── STEP 5: API key cache ─────────────────────────────────────────────────
     const apiKeyCache = new Map<string, string | null>()
@@ -459,7 +434,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
     async function getApiKey(userId: string): Promise<string | null> {
       if (apiKeyCache.has(userId)) return apiKeyCache.get(userId)!
 
-      console.log(`[Cron] Fetching API key for userId=${userId}`)
 
       const settingsRes = await databases.listDocuments(
         DATABASE_ID,
@@ -470,7 +444,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
       const key = (settingsRes?.documents?.[0]?.apiKey as string | undefined) ?? null
 
       if (key) {
-        console.log(`[Cron]  API key found for userId=${userId}`)
       } else {
         console.warn(`[Cron] ⚠️  No API key found for userId=${userId} — queries will be skipped`)
       }
@@ -495,7 +468,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
       const batchNum     = Math.floor(i / BATCH_SIZE) + 1
       const totalBatches = Math.ceil(due.length / BATCH_SIZE)
 
-      console.log(`\n[Cron] --- Batch ${batchNum}/${totalBatches} (${batch.length} queries) ---`)
 
       const batchResults = await Promise.allSettled(
         batch.map(async query => {
@@ -520,9 +492,7 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
           results.push(r.value)
 
           if (r.value.status === "success") {
-            console.log(`[Cron]  Batch result: "${r.value.queryId}" succeeded → snapshot ${r.value.snapshotId}`)
           } else {
-            console.log(`[Cron] ⚠️  Batch result: "${r.value.queryId}" ${r.value.status}${r.value.error ? ` — ${r.value.error}` : ""}`)
           }
         } else {
           console.error(`[Cron] ❌ Batch promise rejected: ${formatError(r.reason)}`)
@@ -536,7 +506,6 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
       }
 
       if (i + BATCH_SIZE < due.length) {
-        console.log(`[Cron] Waiting ${BATCH_DELAY_MS}ms before next batch...`)
         await new Promise(res => setTimeout(res, BATCH_DELAY_MS))
       }
     }
@@ -544,10 +513,8 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
     const succeeded = results.filter(r => r.status === "success")
     const failed    = results.filter(r => r.status === "error")
 
-    console.log(`\n[Cron] Execution complete — ${succeeded.length} succeeded, ${failed.length} failed, ${skipped} skipped`)
 
     // ── STEP 7: Post-processing (alerts + algorithm detection) ────────────────
-    console.log(`[Cron] Starting bounded post-processing...`)
 
     const successByUser = new Map<string, string[]>()
 
@@ -573,25 +540,20 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
     for (const [userId, queryIds] of successByUser) {
       if (queryIds.length === 0) continue
 
-      console.log(`[Cron:PostProcess] Running drift analysis for userId=${userId} (${queryIds.length} queries)`)
 
       const userPostProcessing = Promise.allSettled(
         queryIds.map(async qid => {
-          console.log(`[Cron:PostProcess] Fetching snapshots for queryId=${qid}`)
 
           const snapshots = await databaseService.snapshotService.getSnapshots(qid, userId)
 
-          console.log(`[Cron:PostProcess] Found ${snapshots.length} snapshots for queryId=${qid}`)
 
           if (snapshots.length < 2) {
-            console.log(`[Cron:PostProcess] Skipping drift analysis for ${qid} — need 2+ snapshots, have ${snapshots.length}`)
             return null
           }
 
           const query = due.find(q => q.id === qid)
           if (!query) return null
 
-          console.log(`[Cron:PostProcess] Running analyzeDrift for "${query.name}"`)
           return analyzeDrift(qid, query.name, snapshots)
         })
       ).then(async driftSettled => {
@@ -599,45 +561,29 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
           .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled" && r.value !== null)
           .map(r => r.value)
 
-        console.log(`[Cron:PostProcess] Drift analysis complete for userId=${userId} — ${driftResults.length} results`)
 
         if (driftResults.length === 0) {
-          console.log(`[Cron:PostProcess] No drift results for userId=${userId} — skipping alerts`)
           return
         }
 
         // Drift alerts
-        console.log(`[Cron:PostProcess] Checking drift alert thresholds for userId=${userId}`)
 
         const alertResult = await driftAlertService.checkAndAlert(userId, driftResults)
 
-        console.log(`[Cron:PostProcess] Alerts fired: ${alertResult.alertsFired} | Errors: ${alertResult.errors.length}`)
 
         if (alertResult.errors.length > 0) {
           console.warn(`[Cron:PostProcess] Alert errors:`, alertResult.errors)
         }
 
         // Algorithm update detection
-        console.log(`[Cron:PostProcess] Running algorithm update detection for userId=${userId}`)
 
         const queryMeta = queryMetaByUser.get(userId) ?? []
         const updateEvents = await algorithmUpdateDetector.detect(driftResults, queryMeta, userId)
 
-        console.log(`[Cron:PostProcess] Algorithm update events detected: ${updateEvents.length}`)
 
         if (updateEvents.length > 0) {
-          updateEvents.forEach(e =>
-            console.log(
-              `[Cron:PostProcess]   • ${e.category} — ${e.severity} ` +
-              `(${Math.round(e.metrics.driftRate * 100)}% drift rate, ` +
-              `avg score ${e.metrics.avgDriftScore.toFixed(1)}, ` +
-              `${e.confidence.score}% confidence)`
-            )
-          )
-
           await algorithmUpdateDetector.persistEvents(userId, updateEvents)
 
-          console.log(`[Cron:PostProcess]  Persisted ${updateEvents.length} algorithm update event(s)`)
         }
 
       }).catch((err: unknown) => {
@@ -652,15 +598,11 @@ async function processScheduled(request: NextRequest, runId: string, startTime: 
 
     const durationMs = Date.now() - startTime
 
-    console.log(`\n${"=".repeat(60)}`)
-    console.log(`[Cron] 🏁 Run ${runId} complete in ${durationMs}ms`)
-    console.log(`[Cron] Processed: ${due.length} | Succeeded: ${succeeded.length} | Failed: ${failed.length} | Skipped: ${skipped}`)
 
     if (failed.length > 0) {
       failed.forEach(f => console.error(`[Cron]   ❌ ${f.queryId}: ${f.error}`))
     }
 
-    console.log(`${"=".repeat(60)}\n`)
 
     const allFailed = failed.length > 0 && succeeded.length === 0
     return NextResponse.json({

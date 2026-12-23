@@ -23,7 +23,6 @@ export function useRealTimeDrift() {
 
     const setupSubscription = async () => {
       try {
-        console.log('[RealTime] Setting up drift subscription');
         
         unsubscribe = client.subscribe(
           `databases.${DATABASE_ID}.collections.${COLLECTIONS.SNAPSHOTS}.documents`,
@@ -31,7 +30,6 @@ export function useRealTimeDrift() {
             const startTime = Date.now();
             
             try {
-              console.log("[Real-Time] Drift-related events:", payload.events);
 
               const document = payload.payload as RankingSnapshot;
               if (document?.userId !== userId) return;
@@ -42,7 +40,6 @@ export function useRealTimeDrift() {
                 // Debounce updates to prevent excessive API calls
                 const now = Date.now();
                 if (now - lastUpdateRef.current < 5000) { // 5 second debounce
-                  console.log("[Real-Time] Debouncing drift update");
                   return;
                 }
                 
@@ -58,7 +55,6 @@ export function useRealTimeDrift() {
                 // Reset reconnect attempts on success
                 reconnectAttempts = 0;
                 
-                console.log("[Real-Time] Drift data updated successfully");
               }
             } catch (error) {
               console.error("[Real-Time] Error processing drift event:", error);
@@ -70,7 +66,6 @@ export function useRealTimeDrift() {
         // ✅ Record successful subscription setup
         recordActivity('drift-subscription');
         reconnectAttempts = 0;
-        console.log('[RealTime] Drift subscription established');
         
       } catch (error) {
         console.error("[Real-Time] Drift subscription setup failed:", error);
@@ -82,7 +77,6 @@ export function useRealTimeDrift() {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000); // Max 30 seconds
         reconnectTimer = setTimeout(() => {
           if (userId) {
-            console.log(`[RealTime] Retrying drift subscription (attempt ${reconnectAttempts + 1})...`);
             setupSubscription();
           }
         }, delay);
@@ -99,7 +93,6 @@ export function useRealTimeDrift() {
       if (unsubscribe) {
         try {
           unsubscribe();
-          console.log('[RealTime] Drift subscription cleaned up');
         } catch (error) {
           console.error("[Real-Time] Drift cleanup error:", error);
         }

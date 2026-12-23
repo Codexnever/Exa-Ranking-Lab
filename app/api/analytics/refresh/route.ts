@@ -107,7 +107,6 @@ async function postAnalyticsRefreshHandler(request: NextRequest, context: Securi
       })
     }
 
-    console.log(`[AnalyticsRefresh] Executing ${queries.length} queries for user: ${user.$id}`)
 
     // ── Mark rate limit BEFORE executing (prevent concurrent storms) ───────
     lastRefresh.set(user.$id, Date.now())
@@ -124,7 +123,6 @@ async function postAnalyticsRefreshHandler(request: NextRequest, context: Securi
         batch.map(async query => {
           const startTime = Date.now()
 
-          console.log(`[AnalyticsRefresh] Query: ${query.id} "${query.query}"`)
 
           const exaResults = await exaClient.search({
             query: query.query,
@@ -188,7 +186,6 @@ async function postAnalyticsRefreshHandler(request: NextRequest, context: Securi
             timestamp: new Date(),
           })
 
-          console.log(`[AnalyticsRefresh] Snapshot created: ${snapshot.id} (${mappedResults.length} results)`)
 
           return {
             queryId: query.id,
@@ -220,7 +217,6 @@ async function postAnalyticsRefreshHandler(request: NextRequest, context: Securi
       })
     }
 
-    console.log(`[AnalyticsRefresh] Done: ${results.length} ok, ${errors.length} failed`)
 
     return NextResponse.json({
       success: true,

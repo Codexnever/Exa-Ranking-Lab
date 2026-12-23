@@ -837,23 +837,10 @@ export class WeaviateService {
     // Fail fast if Gemini key missing
     getGeminiApiKey()
 
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    console.log("[WeaviateService] INITIALIZATION START")
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
-    console.log("[WeaviateService] URL:", url)
-    console.log(
-      "[WeaviateService] Requested quantization:",
-      process.env.WEAVIATE_QUANTIZATION ?? "(not set)",
-    )
 
     // Do NOT print the API key.
-    console.log(
-      "[WeaviateService] API key:",
-      key ? "configured" : "missing",
-    )
 
-    console.log("[WeaviateService] Initializing client...")
 
     this._client = weaviate.client({
       scheme: "https",
@@ -864,8 +851,6 @@ export class WeaviateService {
       },
     })
 
-    console.log("[WeaviateService] Client initialized")
-    console.log("[WeaviateService] Testing connection...")
 
     const meta = await this.withRetry(
       () => this._client.misc.metaGetter().do(),
@@ -877,32 +862,14 @@ export class WeaviateService {
       (meta as any)?.info?.version ??
       "unknown"
 
-    console.log("[WeaviateService] Weaviate version:", version)
 
     // Useful metadata, but avoid dumping the whole response if it contains
     // unnecessary/internal information.
-    console.log("[WeaviateService] Server metadata:", {
-      version,
-      hostname: (meta as any)?.hostname ?? "unknown",
-      modules: (meta as any)?.modules
-        ? Object.keys((meta as any).modules)
-        : [],
-    })
 
-    console.log("[WeaviateService] Running ensureSchema()...")
     await this.ensureSchema(version)
 
     this.isConnected = true
 
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    console.log("[WeaviateService] INITIALIZATION COMPLETE")
-    console.log("[WeaviateService] Final native quantization status:", {
-      requested:
-        process.env.WEAVIATE_QUANTIZATION ?? "(not set)",
-      applied: this.quantizationStatus,
-      weaviateVersion: version,
-    })
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
   }
 
   // ── Schema (unified single collection) ─────────────────────────────────────
@@ -918,9 +885,6 @@ export class WeaviateService {
     const names = new Set(classes.map(collection => collection.class))
 
     if (names.has(COLLECTION_NAME)) {
-      console.log(
-        `[WeaviateService] Collection "${COLLECTION_NAME}" already exists.`,
-      )
 
       const collection = classes.find(
         candidate => candidate.class === COLLECTION_NAME,
@@ -933,17 +897,6 @@ export class WeaviateService {
         )
       }
 
-      console.log(
-        "[WeaviateService] Existing vector configuration:",
-        JSON.stringify(
-          {
-            vectorIndexType: collection.vectorIndexType,
-            vectorIndexConfig: collection.vectorIndexConfig,
-          },
-          null,
-          2,
-        ),
-      )
 
       const requestedQuantization =
         getRequestedWeaviateQuantization()
@@ -952,7 +905,6 @@ export class WeaviateService {
         (collection.multiTenancyConfig as { enabled?: boolean } | undefined)?.enabled,
       )
       if (this.multiTenancyEnabled) {
-        console.log(`[WeaviateService] Collection "${COLLECTION_NAME}" has multi-tenancy enabled (tenant = userId).`)
       }
 
       const plan = planNativeRqUpdate(
@@ -964,11 +916,6 @@ export class WeaviateService {
       this.quantizationStatus = plan.status
 
       if (plan.status === "hfresh") {
-        console.log(
-          "[WeaviateService] Existing collection uses HFresh. " +
-          "HFresh manages its own mandatory RQ configuration; " +
-          "leaving it unchanged.",
-        )
       }
 
       if (plan.action === "update") {
@@ -1008,7 +955,6 @@ export class WeaviateService {
             `Add property ${prop.name} to ${COLLECTION_NAME}`,
           )
         }
-        console.log(`[WeaviateService] Added ${missingProps.length} missing property(ies) to "${COLLECTION_NAME}".`)
       }
 
       return
@@ -1042,12 +988,10 @@ export class WeaviateService {
         : {}),
     }
     try {
-      console.log(`[WeaviateService] Creating collection "${COLLECTION_NAME}" with native quantization: ${requestedQuantization} & ${requestedQuantization === "rq-8" ? "RQ-8 enabled" : "no quantization"}`)
       await this.withRetry(
         () => this._client.schema.classCreator().withClass(unifiedClass).do(),
         `Create collection ${COLLECTION_NAME}`
       )
-      console.log(`[WeaviateService] Created collection: ${COLLECTION_NAME}`)
       this.quantizationStatus = requestedQuantization
     } catch (err: any) {
       const msg = formatError(err)
@@ -1064,7 +1008,6 @@ export class WeaviateService {
           () => this._client.schema.classCreator().withClass(hfreshClass).do(),
           `Create collection ${COLLECTION_NAME} (hfresh)`
         )
-        console.log(`[WeaviateService] Created collection: ${COLLECTION_NAME} (hfresh)`)
         this.quantizationStatus = "hfresh"
         const createdSchema = await this._client.schema.classGetter().withClassName(COLLECTION_NAME).do()
         this.multiTenancyEnabled = Boolean(

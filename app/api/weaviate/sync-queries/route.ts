@@ -47,7 +47,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    console.log(`[SyncQueries] Starting sync for user: ${user.$id}, max: ${maxQueries}`)
 
     //  Use QueryService (with proper field mapping + category reverse-map)
     //    instead of databases.listDocuments with raw Appwrite field names
@@ -62,7 +61,6 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    console.log(`[SyncQueries] Syncing ${queries.length} queries`)
 
     //  Initialise Weaviate once before the batch loop
     const weaviate = await getWeaviateService()
@@ -94,7 +92,6 @@ export async function POST(request: NextRequest) {
       try {
         await weaviate.syncQueriesBatch(weaviateQueries)
         syncedCount += batch.length
-        console.log(`[SyncQueries] Synced batch of ${batch.length} queries (${i + 1}-${i + batch.length})`)
       } catch (err) {
         errorCount += batch.length
         errorIds.push(...batch.map(q => q.id))
@@ -106,7 +103,6 @@ export async function POST(request: NextRequest) {
         await new Promise(r => setTimeout(r, BATCH_DELAY))
       }
     }
-    console.log(`[SyncQueries] Done — synced: ${syncedCount}, errors: ${errorCount}`)
 
     return NextResponse.json({
       success:      true,

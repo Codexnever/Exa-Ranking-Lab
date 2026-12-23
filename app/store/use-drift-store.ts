@@ -114,7 +114,6 @@ export const useDriftStore = create<DriftStoreState & DriftStoreActions>()(
         const { isCacheValid, driftResults } = get();
 
         if (!forceRefresh && isCacheValid() && driftResults.length > 0) {
-          console.log('Using cached drift results');
           return;
         }
 
@@ -154,7 +153,6 @@ export const useDriftStore = create<DriftStoreState & DriftStoreActions>()(
           // ✅ Update performance metrics
           get().updatePerformanceMetrics(driftResults);
 
-          console.log(`Fetched fresh drift results: ${driftResults.length} items`);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Failed to fetch drift";
           console.error('Drift fetch error:', error);

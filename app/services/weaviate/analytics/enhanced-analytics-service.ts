@@ -85,7 +85,6 @@ export class EnhancedAnalyticsService extends AnalyticsService {
   ): Promise<EnhancedAnalyticsData> {
     let snapshots: RankingSnapshot[] = []
     try {
-      console.log(`[EnhancedAnalytics] Starting analysis for user: ${userId}`)
 
       snapshots         = await this.getSnapshotsForUser(userId, timeRangeMs)
       const traditional = this.calculateEnhancedAnalyticsFromSnapshots(snapshots, queries)

@@ -59,7 +59,6 @@ export async function GET(request: NextRequest) {
     //  Validated and clamped limit — never NaN, never negative, never huge
     const limit = parseLimit(searchParams.get("limit"))
 
-    console.log("[Snapshots API] GET:", { queryId, userId, limit })
 
     const snapshots = await databaseService.snapshotService.getSnapshots(
       queryId,
@@ -68,7 +67,6 @@ export async function GET(request: NextRequest) {
     )
     //  Removed redundant sort — getSnapshots already applies orderDesc("timestamp")
 
-    console.log(`[Snapshots API] Returning ${snapshots.length} snapshots`)
     return NextResponse.json(snapshots)
   } catch (err) {
     console.error("[GET /api/snapshots] Failed:", err)
@@ -114,7 +112,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "'results' must be an array" }, { status: 400 })
     }
 
-    console.log(`[Snapshots API] Manual snapshot by user: ${user.$id}, query: ${b.queryId}`)
 
     const providedMetadata = typeof b.metadata === "object" && b.metadata !== null ? b.metadata as Record<string, unknown> : {}
     const responseTime = typeof providedMetadata.responseTime === "number" ? providedMetadata.responseTime : 0
@@ -136,7 +133,6 @@ export async function POST(request: NextRequest) {
       },
     })
 
-    console.log(`[Snapshots API] Snapshot created: ${newSnapshot.id}`)
 
     //  Trimmed access log — no full snapshot object with all results
     const ip            = request.headers.get("x-real-ip") ?? "unknown"

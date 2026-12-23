@@ -62,9 +62,6 @@ export async function POST(request: NextRequest) {
     //  queryId: optional, used for logging only — not required
     const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "unknown"
 
-    console.log(
-      `[SemanticStability] user=${user.$id}, query=${queryId}, items=${timeSeriesData.length}`
-    )
 
     const result = calculateSemanticStability(timeSeriesData)
 

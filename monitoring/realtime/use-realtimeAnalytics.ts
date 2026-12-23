@@ -29,7 +29,6 @@ export function useRealTimeAnalytics() {
 
     const setupSubscription = async () => {
       try {
-        console.log('[RealTime] Setting up analytics subscription for user:', user.$id);
         
         unsubscribe = client.subscribe(
           `databases.${DATABASE_ID}.collections.${COLLECTIONS.SNAPSHOTS}.documents`,
@@ -65,7 +64,6 @@ export function useRealTimeAnalytics() {
                     recordActivity('analytics-update', responseTime);
                     reconnectAttempts = 0;
                     
-                    console.log('[RealTime] Analytics updated successfully');
                   } catch (refreshError) {
                     console.error("[Real-Time] Analytics refresh failed:", refreshError);
                     recordError(refreshError instanceof Error ? refreshError.message : 'Analytics refresh failed');
@@ -82,7 +80,6 @@ export function useRealTimeAnalytics() {
         
         recordActivity('analytics-subscription');
         reconnectAttempts = 0;
-        console.log('[RealTime] Analytics subscription established');
         
       } catch (error) {
         console.error("[Real-Time] Analytics subscription setup failed:", error);
@@ -108,7 +105,6 @@ export function useRealTimeAnalytics() {
       if (unsubscribe) {
         try {
           unsubscribe();
-          console.log('[RealTime] Analytics subscription cleaned up');
         } catch (error) {
           console.error("[Real-Time] Analytics cleanup error:", error);
         }

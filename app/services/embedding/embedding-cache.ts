@@ -448,7 +448,7 @@ export function createEmbeddingCacheFromEnvironment(): EmbeddingCache {
     shared = new UpstashSharedEmbeddingStore(new Redis({ url, token, retry: false }))
   } else if (!warnedMissingRedis) {
     warnedMissingRedis = true
-    console.info("[EmbeddingCache] Upstash is not configured; using process-local cache only")
+    console.warn("[EmbeddingCache] Upstash is not configured; using process-local cache only")
   }
   return new EmbeddingCache(new LruEmbeddingCache(256), shared, ttlSeconds)
 }

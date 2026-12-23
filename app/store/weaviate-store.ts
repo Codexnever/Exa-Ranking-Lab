@@ -155,7 +155,6 @@ export const useWeaviateStore = create<WeaviateStore>()(
 
       // FIXED: Enhanced setDataSource with proper initialization
       setDataSource: (source) => {
-        console.log(`[WeaviateStore] Switching data source to: ${source}`);
         set(state => {
           const newState: any = { dataSource: source };
 
@@ -187,11 +186,9 @@ export const useWeaviateStore = create<WeaviateStore>()(
         const { dataSource } = get();
 
         if (dataSource !== 'weaviate') {
-          console.log('[WeaviateStore] Not in Weaviate mode, skipping initialization');
           return;
         }
 
-        console.log('[WeaviateStore] Initializing Weaviate mode...');
 
         try {
           // Initialization is read-only. Query synchronization is an explicit
@@ -215,7 +212,6 @@ export const useWeaviateStore = create<WeaviateStore>()(
 
         const cacheKey = `${userId}-${timeRange}-${dataSource}`;
 
-        console.log(`[WeaviateStore] getAnalyticsData called - dataSource: ${dataSource}`);
 
         const cachedItem = analyticsCache[cacheKey];
 
@@ -224,7 +220,6 @@ export const useWeaviateStore = create<WeaviateStore>()(
           cachedItem &&
           Date.now() - cachedItem.timestamp < 5 * 60 * 1000
         ) {
-          console.log('[WeaviateStore] Returning cached analytics data');
 
           return cachedItem.data;
         }
@@ -286,10 +281,8 @@ export const useWeaviateStore = create<WeaviateStore>()(
         const requestSequence = ++semanticAnalyticsRequestSequence;
         const { dataSource } = get();
 
-        console.log(`[WeaviateStore] getSemanticAnalytics called - dataSource: ${dataSource}, userId: ${userId}, timeRange: ${timeRange}`);
 
         if (dataSource !== 'weaviate') {
-          console.log('[WeaviateStore] Not in Weaviate mode, clearing state');
 
           set({
             semanticInsights: null,
@@ -315,7 +308,6 @@ export const useWeaviateStore = create<WeaviateStore>()(
         const operationType = 'semantic-analytics';
 
         try {
-          console.log(`[WeaviateStore] Making API call for semantic analytics`);
 
           const response = await fetch(
             `/api/weaviate/semantic-analytics?userId=${encodeURIComponent(userId)}&timeRange=${timeRange}`,
@@ -329,12 +321,10 @@ export const useWeaviateStore = create<WeaviateStore>()(
             }
           );
 
-          console.log(`[WeaviateStore] API response status: ${response.status}`);
 
           let result;
           try {
             result = await response.json();
-            console.log(`[WeaviateStore] API response data:`, result);
           } catch (parseError) {
             console.error('[WeaviateStore] Failed to parse JSON response:', parseError);
             throw new Error('Invalid JSON response from server');
@@ -354,8 +344,6 @@ export const useWeaviateStore = create<WeaviateStore>()(
           const rawSemanticInsights = responseData.semanticInsights || {};
           const rawEnhancedMetrics = responseData.enhancedMetrics || {};
 
-          console.log("[WeaviateStore] Processing raw data - insights:", rawSemanticInsights);
-          console.log("[WeaviateStore] Processing raw data - metrics:", rawEnhancedMetrics);
 
           // Process semantic insights with proper fallbacks
           const processedInsights: SemanticInsights = {
@@ -430,8 +418,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           // Record successful operation
           get().recordOperation(operationType, true);
 
-          console.log(`[WeaviateStore] Semantic analytics processed successfully`);
-          console.log(`[WeaviateStore] Final state - Connected: ${hasValidData}, Reported vectors: ${processedInsights.weaviateMetrics?.totalVectors ?? 'not supplied'}`);
 
           return {
             ...responseData,
@@ -495,7 +481,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           };
         });
 
-        console.log(`[WeaviateStore] Operation recorded: ${type} - ${success ? 'SUCCESS' : 'FAILED'}`);
       },
 
       // FIXED: Enhanced getConnectionHealth with better logic
@@ -507,7 +492,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         set({ isLoading: true, error: null, connectionStatus: 'connecting' });
 
         try {
-          console.log(`[WeaviateStore] Syncing queries for user: ${userId}`);
 
           const response = await fetch('/api/weaviate/sync-queries', {
             method: 'POST',
@@ -557,7 +541,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           // Record successful operation
           get().recordOperation(operationType, true);
 
-          console.log(`[WeaviateStore] Queries sync completed:`, syncStats);
 
           return syncStats;
 
@@ -584,7 +567,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         const operationType = 'data-sync';
 
         try {
-          console.log(`[WeaviateStore] Syncing data for user: ${userId}`);
 
           const response = await fetch(`/api/weaviate/sync?userId=${encodeURIComponent(userId)}`, {
             method: 'POST',
@@ -629,7 +611,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
 
           get().recordOperation(operationType, true);
 
-          console.log(`[WeaviateStore] Data sync completed:`, result);
 
         } catch (error) {
           console.error('[WeaviateStore] Data sync error:', error);
@@ -649,7 +630,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
 
       // Analytics utility methods
       refreshAnalyticsCache: async (userId: string) => {
-        console.log('[WeaviateStore] Refreshing analytics cache');
         set({ analyticsCache: {}, lastAnalyticsRefresh: null });
       },
 
@@ -665,7 +645,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         set({ isLoading: true, error: null });
 
         try {
-          console.log(`[WeaviateStore] Calculating content coherence for query: ${queryId}`);
 
           const response = await fetch(`/api/weaviate/calculate-coherence`, {
             method: 'POST',
@@ -693,7 +672,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           }));
 
           get().recordOperation(operationType, true);
-          console.log(`[WeaviateStore] Content coherence calculated successfully`);
 
           return result.data;
 
@@ -715,7 +693,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         set({ isLoading: true, error: null });
 
         try {
-          console.log(`[WeaviateStore] Calculating semantic stability for query: ${queryId}`);
 
           const response = await fetch(`/api/weaviate/semantic-stability`, {
             method: 'POST',
@@ -743,7 +720,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           }));
 
           get().recordOperation(operationType, true);
-          console.log(`[WeaviateStore] Semantic stability calculated successfully`);
 
           return result.data;
 
@@ -765,7 +741,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         set({ isLoading: true, error: null });
 
         try {
-          console.log(`[WeaviateStore] Validating prediction accuracy for user: ${userId}`);
 
           const response = await fetch('/api/weaviate/validate-predictions', {
             method: 'POST',
@@ -805,7 +780,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           }));
 
           get().recordOperation(operationType, true);
-          console.log(`[WeaviateStore] Prediction validation completed: ${result.accuracy.toFixed(1)}% accuracy`);
 
           return validation;
 
@@ -827,7 +801,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
         set({ isLoading: true, error: null });
 
         try {
-          console.log(`[WeaviateStore] Assessing data quality for user: ${userId}`);
 
           const response = await fetch(`/api/weaviate/data-quality?userId=${encodeURIComponent(userId)}`, {
             credentials: 'include'
@@ -862,7 +835,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
           }));
 
           get().recordOperation(operationType, true);
-          console.log(`[WeaviateStore] Data quality assessment completed`);
 
           return dataQuality;
 
@@ -884,7 +856,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
   set({ isLoading: true, error: null });
 
   try {
-    console.log(`[WeaviateStore] Processing advanced analytics for user: ${userId}`);
 
     const promises = [];
 
@@ -925,7 +896,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
       set({ error: 'All advanced analytics operations failed' });
     }
 
-    console.log(`[WeaviateStore] Advanced analytics processing completed (${promises.length - failed.length}/${promises.length} succeeded)`);
 
   } catch (error) {
     console.error('[WeaviateStore] Advanced analytics processing failed:', error);
@@ -952,7 +922,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
       },
 
       clearSemanticData: () => {
-        console.log('[WeaviateStore] Clearing semantic data');
 
         set({
           semanticInsights: null,
@@ -999,11 +968,6 @@ const hasValidData = totalVectors > 0 || processedInsights.contentAnomalies!.len
             state.connectionStatus = 'disconnected';
           }
 
-          console.log('[WeaviateStore] State rehydrated:', {
-            dataSource: state.dataSource,
-            connectionStatus: state.connectionStatus,
-            isConnected: state.isConnected
-          });
         }
       }
     }

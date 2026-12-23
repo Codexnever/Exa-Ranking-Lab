@@ -24,29 +24,6 @@ export function computeContentHash(
 
   const contentHash = sha256(content)
 
-  console.log("[ContentHash] Generated", {
-    url,
-    title,
-
-    // These are the actual inputs used by the hash
-    titleLength: title.length,
-    fullTextLength: result.fullText?.length ?? 0,
-    hashedFullTextLength: fullText.length,
-    urlLength: url.length,
-
-    // Useful for comparing two executions without dumping fullText
-    titleInputHash: sha256(normalizedTitle),
-    fullTextInputHash: sha256(normalizedFullText),
-    urlInputHash: sha256(normalizedUrl),
-
-    finalHash: contentHash,
-
-    // Diagnostic only. Snippet is NOT part of the hash.
-    snippetLength: result.snippet?.length ?? 0,
-    snippetHash: sha256(
-      (result.snippet ?? "").trim().toLowerCase(),
-    ),
-  })
 
   return contentHash
 }
@@ -55,17 +32,10 @@ export function getContentHash(
   result: SearchResult,
 ): string {
   if (result.contentHash) {
-    console.log("[ContentHash] Using existing stored hash", {
-      url: result.url,
-      existingHash: result.contentHash,
-    })
 
     return result.contentHash
   }
 
-  console.log("[ContentHash] No stored hash, computing new hash", {
-    url: result.url,
-  })
 
   return computeContentHash(result)
 }

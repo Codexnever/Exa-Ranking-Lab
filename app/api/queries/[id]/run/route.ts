@@ -147,7 +147,6 @@ export const POST = withEnhancedSecurity(
     const existing = activeExecutions.get(execKey)
 
     if (existing && Date.now() - existing.timestamp < EXECUTION_TTL_MS) {
-      console.log(`[QueryRun] Joining existing execution for: ${queryId}`)
       try {
         return buildExecutionResponse(await existing.promise)
       } catch {
@@ -217,7 +216,6 @@ async function executeQuery(
 
     const exaClient = new ExaClient(apiKey)
 
-    console.log(`[QueryRun] Executing search for query: ${queryId}`)
 
     const exaWallStartedAt = performance.now()
     const exaResponse = await exaClient.search({
@@ -271,10 +269,6 @@ async function executeQuery(
     )
     const resultProcessingMs = performance.now() - resultProcessingStartedAt
 
-    console.log(
-      `[QueryRun] ${mappedResults.length} results for query: ${queryId} ` +
-      `(Exa-reported searchTime: ${searchTime}ms, responseTime alias: ${responseTime}ms)`
-    )
 
     // Compute config and coverage metadata before creating the snapshot.
     const configHash   = computeConfigHash(query)
@@ -315,12 +309,11 @@ async function executeQuery(
     })
     const snapshotCreateMs = performance.now() - snapshotCreateStartedAt
 
-    console.log(`[QueryRun] Snapshot created: ${snapshot.id}`)
 
     // ── Weaviate sync (non-critical) ──────────────────────────────────────────
     getWeaviateService()
       .then(w => w.initialize().then(() => w.syncSnapshot(snapshot)))
-      .then(() => console.log(`[QueryRun] Weaviate sync complete: ${snapshot.id}`))
+      .then(() => undefined)
       .catch(err => {
         console.error(
           `[QueryRun] Weaviate sync failed (non-critical) for snapshot ${snapshot.id}: ` +
@@ -359,21 +352,6 @@ async function executeQuery(
     const responsePreparationMs = performance.now() - responsePreparationStartedAt
     const handlerTotalMs = performance.now() - routeTiming.endpointStartedAt
 
-    if (process.env.PERFORMANCE_DEBUG === "true") console.info("[QueryRun] Timing", {
-      queryId,
-      handlerTotalMs: Math.round(handlerTotalMs),
-      securityMiddlewareExcluded: true,
-      queryLoadMs: Math.round(routeTiming.queryLoadMs),
-      settingsLoadMs: Math.round(settingsLoadMs),
-      exaReportedSearchMs: typeof searchTime === "number" ? searchTime : null,
-      exaResponseTimeFieldMs: typeof responseTime === "number" ? responseTime : null,
-      exaWallMs: Math.round(exaWallMs),
-      resultProcessingMs: Math.round(resultProcessingMs),
-      snapshotCreateMs: Math.round(snapshotCreateMs),
-      postSnapshotMs: Math.round(postSnapshotMs),
-      responsePreparationMs: Math.round(responsePreparationMs),
-      weaviateSyncAwaited: false,
-    })
 
     return {
       status: 200,

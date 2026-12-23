@@ -150,9 +150,6 @@ export class AnalyticsService {
         new Date(b.timestamp).getTime(),
     )
 
-    console.log(
-      `[AnalyticsService] Fetched ${snapshots.length} snapshots for user ${userId ?? "all"}`,
-    )
 
     return this.calculateEnhancedAnalyticsFromSnapshots(
       snapshots,

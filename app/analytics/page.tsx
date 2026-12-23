@@ -211,7 +211,6 @@ const isDev =
 
 const debugLog = (...args: unknown[]) => {
   if (isDev) {
-    console.log(...args);
   }
 };
 

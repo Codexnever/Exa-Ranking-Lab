@@ -107,7 +107,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    console.log(`[ValidatePrediction] userId=${user.$id}, timeRange=${timeRangeMs}ms`)
 
     // ── Fetch analytics (has predictedPosition + querySuccessRate) ──────────
     const analytics = await analyticsService.getAnalytics(user.$id, timeRangeMs)
@@ -182,7 +181,6 @@ export async function POST(request: NextRequest) {
 
     const sampleSize = pairs.length
 
-    console.log(`[ValidatePrediction] Computed over ${sampleSize} query pairs`)
 
     return NextResponse.json({
       success:           true,

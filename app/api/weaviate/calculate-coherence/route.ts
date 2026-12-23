@@ -70,10 +70,6 @@ export async function POST(request: NextRequest) {
     //  queryId optional — for logging only, not required
     const queryId = typeof b.queryId === "string" ? b.queryId.trim() : "unknown"
 
-    console.log(
-      `[CalculateCoherence] user=${user.$id}, query=${queryId}, ` +
-      `docs=${documents.length}, method=${method}`
-    )
 
     const result = calculateUMassCoherence(documents, method)
 

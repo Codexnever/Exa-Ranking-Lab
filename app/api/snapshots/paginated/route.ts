@@ -27,7 +27,6 @@ export async function GET(request: NextRequest) {
                 : rawLimit > MAX_LIMIT             ? MAX_LIMIT
                 : rawLimit
 
-    console.log(`[Snapshots/Paginated] page=${page}, limit=${limit}, userId=${userId}`)
 
     const result = await databaseService.snapshotService.getSnapshotsPaginated(
       queryId,
@@ -36,10 +35,6 @@ export async function GET(request: NextRequest) {
       limit
     )
 
-    console.log(
-      `[Snapshots/Paginated] ${result.data.length} snapshots, ` +
-      `page ${result.pagination.page}/${result.pagination.totalPages}`
-    )
 
     return NextResponse.json(result)
   } catch (err) {

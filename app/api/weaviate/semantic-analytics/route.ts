@@ -51,7 +51,6 @@ export async function GET(request: NextRequest) {
     //    doesn't accept either param. Remove dead variables rather than pass
     //    unused values that imply pagination support that isn't implemented.
 
-    console.log(`[SemanticAnalytics] user=${user.$id}, timeRange=${rawRange}`)
 
     //  Singleton — no re-init on every request
     const analyticsService = await getEnhancedService()

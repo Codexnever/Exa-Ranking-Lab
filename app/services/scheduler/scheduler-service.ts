@@ -17,7 +17,6 @@ export class SchedulerService {
   async start() {
     if (this.isRunning) return { success: true, message: 'Already running' }
     
-    console.log('[Scheduler] Starting scheduler...')
     
     // Check every 30 minutes for due queries
     this.task = cron.schedule('*/30 * * * *', async () => {
@@ -39,18 +38,15 @@ export class SchedulerService {
 
   private async processScheduledQueries() {
     try {
-      console.log('[Scheduler] Processing scheduled queries...')
       
       // Use your store's getDueQueries method
       const store = useQueriesStore.getState()
       const dueQueries = await store.getDueQueries()
       
       if (dueQueries.length === 0) {
-        console.log('[Scheduler] No queries due for execution')
         return
       }
 
-      console.log(`[Scheduler] Running ${dueQueries.length} due queries`)
       
       // Use your store's batchRunQueries method
       const results = await store.batchRunQueries(dueQueries.map(q => q.id))
@@ -58,7 +54,6 @@ export class SchedulerService {
       const successCount = results.filter(r => r.status === 'success').length
       const errorCount = results.filter(r => r.status === 'error').length
       
-      console.log(`[Scheduler] Completed: ${successCount} success, ${errorCount} errors`)
     } catch (error) {
       console.error('[Scheduler] Error processing queries:', error)
     }

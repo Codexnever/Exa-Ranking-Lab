@@ -92,7 +92,6 @@ export function useFeedbackLogic(snapshots: RankingSnapshot[]) {
         timestamp: new Date().toISOString(),
       }
 
-      console.log('[Feedback] Submitting feedback:', feedbackPayload)
 
       const response = await fetch('/api/feedback', {
         method: 'POST',
@@ -107,7 +106,6 @@ export function useFeedbackLogic(snapshots: RankingSnapshot[]) {
       }
 
       const result = await response.json()
-      console.log('[Feedback] Feedback submitted successfully:', result)
 
       // Reset form after successful submission
       resetForm()

@@ -104,7 +104,6 @@ export async function POST(request: NextRequest) {
     //  queries validated as array — not cast blindly
     const queries: QueryConfig[] = Array.isArray(b.queries) ? b.queries as QueryConfig[] : []
 
-    console.log(`[Weaviate] Analytics for user: ${user.$id}, timeRange: ${timeRangeMs}ms`)
 
     //  Singleton — no new instance per request
     const analyticsService = await getAnalyticsService()

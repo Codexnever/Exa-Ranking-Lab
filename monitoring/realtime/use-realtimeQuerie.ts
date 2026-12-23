@@ -22,7 +22,6 @@ export function useRealTimeQueries() {
 
     const setupSubscription = async () => {
       try {
-        console.log('[RealTime] Setting up queries subscription');
         
         unsubscribe = client.subscribe(
           `databases.${DATABASE_ID}.collections.${COLLECTIONS.QUERIES}.documents`,
@@ -30,7 +29,6 @@ export function useRealTimeQueries() {
             const startTime = Date.now();
             
             try {
-              console.log("[Real-Time] Query events:", payload.events);
 
               const document = payload.payload as QueryConfig;
               if (document?.userId !== userId) return;
@@ -48,7 +46,6 @@ export function useRealTimeQueries() {
                 // Reset reconnect attempts on success
                 reconnectAttempts = 0;
                 
-                console.log("[Real-Time] Queries updated successfully");
               }
             } catch (error) {
               console.error("[Real-Time] Error processing query event:", error);
@@ -60,7 +57,6 @@ export function useRealTimeQueries() {
         // ✅ Record successful subscription setup
         recordActivity('queries-subscription');
         reconnectAttempts = 0;
-        console.log('[RealTime] Queries subscription established');
         
       } catch (error) {
         console.error("[Real-Time] Query subscription setup failed:", error);
@@ -72,7 +68,6 @@ export function useRealTimeQueries() {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttempts), 30000); // Max 30 seconds
         reconnectTimer = setTimeout(() => {
           if (userId) {
-            console.log(`[RealTime] Retrying queries subscription (attempt ${reconnectAttempts + 1})...`);
             setupSubscription();
           }
         }, delay);
@@ -89,7 +84,6 @@ export function useRealTimeQueries() {
       if (unsubscribe) {
         try {
           unsubscribe();
-          console.log('[RealTime] Queries subscription cleaned up');
         } catch (error) {
           console.error("[Real-Time] Queries cleanup error:", error);
         }

@@ -602,9 +602,6 @@ export class QueryService {
       if (
         totalDeleted > 0
       ) {
-        console.log(
-          `[QueryService] deleteQuery: removed ${totalDeleted} snapshots for query ${id}`,
-        )
       }
 
       await databases.deleteDocument(

@@ -14,7 +14,6 @@ export async function GET(request: NextRequest) {
     //  userId always from auth — never from query string
     const userId = user.$id
 
-    console.log(`[Snapshots/Analytics] Fetching for userId=${userId}, queryId=${queryId ?? "all"}`)
 
     const snapshots = await databaseService.snapshotService.getSnapshots(
       queryId,
@@ -23,7 +22,6 @@ export async function GET(request: NextRequest) {
     )
     // Removed redundant sort — getSnapshots already applies orderDesc("timestamp")
 
-    console.log(`[Snapshots/Analytics] Returning ${snapshots.length} snapshots`)
     return NextResponse.json(snapshots)
   } catch (err) {
     console.error("[GET /api/snapshots/analytics] Failed:", err)

@@ -39,7 +39,6 @@ export function useWeaviateAnalytics(): UseWeaviateAnalyticsResult {
     setLastParams({ userId, timeRangeMs, queries });
 
     try {
-      console.log(`[Hook] Fetching Weaviate analytics for user: ${userId}`);
 
       // ✅ SECURE: Call your API proxy instead of Weaviate directly
       const response = await fetch('/api/weaviate', {
@@ -65,7 +64,6 @@ export function useWeaviateAnalytics(): UseWeaviateAnalyticsResult {
       }
 
       setData(result.data);
-      console.log(`[Hook] Successfully fetched Weaviate analytics for user: ${userId}`);
 
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error occurred';

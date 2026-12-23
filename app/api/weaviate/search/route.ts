@@ -61,9 +61,6 @@ export async function GET(request: NextRequest) {
       ? DEFAULT_THRESHOLD
       : Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, rawThreshold))
 
-    console.log(
-      `[WeaviateSearch] user=${user.$id}, qLen=${query.length}, limit=${limit}, threshold=${threshold}`
-    )
 
     //  Singleton — userId always from auth session
     const weaviate = await getWeaviateService()

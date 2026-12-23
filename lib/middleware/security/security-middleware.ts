@@ -166,7 +166,6 @@ export function withEnhancedSecurity(
       // Log successful operations
       if (options.logAttempts && response.status < 400) {
         const duration = Date.now() - startTime
-        console.log(`[Security] ${context.method} ${context.endpoint} by ${context.user.$id} - ${response.status} (${duration}ms)`)
       }
 
       return response

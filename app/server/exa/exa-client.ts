@@ -127,10 +127,6 @@ export class ExaClient {
       //    Both point to the same value — Exa's server search time in ms.
       const responseTime = searchTime
 
-      console.log(
-        `[ExaClient] search "${options.query}" — ` +
-        `Exa: ${responseTime}ms | ApplicationTime: ${wallClockElapsedMs}ms`
-      )
 
       const results: ExaSearchResult[] = (data.results ?? []).map(result => ({
         title:   result.title ?? "Untitled",

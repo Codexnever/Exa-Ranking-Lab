@@ -102,7 +102,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const interval = setInterval(async () => {
-      console.log("[Auth] Auto-refreshing JWT...");
       const refreshed = await refreshJwtCookie();
 
       if (!refreshed) {
@@ -115,7 +114,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           router.replace("/auth");
         });
       } else {
-        console.log("[Auth] JWT refreshed successfully");
       }
     }, 12 * 60 * 1000); // 12 minutes
 

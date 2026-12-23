@@ -86,7 +86,6 @@ export default function QueryBuilder() {
     }
 
     try {
-      console.log('[QueryBuilder] Creating new query');
       
       await createQuery({ ...newQuery, userId: user.$id });
       
@@ -100,7 +99,6 @@ export default function QueryBuilder() {
       const freshAllSnapshots = useSnapshotsStore.getState().allSnapshots;
       calculateAnalytics(freshAllSnapshots);
       
-      console.log('[QueryBuilder] Query created and analytics updated');
     } catch (error) {
       console.error('[QueryBuilder] Failed to create query:', error);
     }
@@ -113,7 +111,6 @@ export default function QueryBuilder() {
     }
 
     try {
-      console.log('[QueryBuilder] Running query:', queryId);
       
       await runQuery(queryId);
       
@@ -125,7 +122,6 @@ export default function QueryBuilder() {
       calculateAnalytics(freshAllSnapshots);
       
       toast.success("Query executed successfully!");
-      console.log('[QueryBuilder] Query executed and data refreshed');
     } catch (error) {
       console.error('[QueryBuilder] Failed to execute query:', error);
       toast.error("Failed to execute query");
@@ -139,7 +135,6 @@ export default function QueryBuilder() {
     }
 
     try {
-      console.log('[QueryBuilder] Deleting query:', queryId);
       
       await deleteQuery(queryId);
       
@@ -153,7 +148,6 @@ export default function QueryBuilder() {
       const freshAllSnapshots = useSnapshotsStore.getState().allSnapshots;
       calculateAnalytics(freshAllSnapshots);
       
-      console.log('[QueryBuilder] Query deleted and analytics updated');
     } catch (error) {
       console.error('[QueryBuilder] Failed to delete query:', error);
     }
@@ -170,7 +164,6 @@ export default function QueryBuilder() {
     }
 
     try {
-      console.log('[QueryBuilder] Updating query:', id);
       
       await updateQuery(id, data);
       
@@ -185,7 +178,6 @@ export default function QueryBuilder() {
       calculateAnalytics(freshAllSnapshots);
       
       setEditingQuery(null);
-      console.log('[QueryBuilder] Query updated and analytics refreshed');
     } catch (error) {
       console.error('[QueryBuilder] Failed to update query:', error);
     }

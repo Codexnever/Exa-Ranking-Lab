@@ -88,12 +88,10 @@ export const useQueriesStore = create<QueriesStoreType>()(
         const isFresh  = lastFetch !== null && now - lastFetch < CACHE_TTL_MS
         const sameUser = userId === currentUserId
         if (!forceRefresh && safe.length > 0 && sameUser && isFresh) {
-          console.log("[QueriesStore] Using cached queries (fresh)")
           return
         }
 
         if (isLoading && userId === currentUserId) {
-          console.log("[QueriesStore] Already loading, skipping")
           return
         }
 
@@ -138,7 +136,6 @@ export const useQueriesStore = create<QueriesStoreType>()(
             lastFetch:     now,
             currentUserId: userId ?? null,
           })
-          console.log(`[QueriesStore] Fetched ${sorted.length} queries`)
         } catch (err) {
           const message = err instanceof Error ? err.message : "Failed to fetch queries"
           console.error("[QueriesStore] fetchQueries error:", err)
@@ -167,7 +164,6 @@ export const useQueriesStore = create<QueriesStoreType>()(
 
           const newQuery = await res.json() as QueryConfig
           //  No explicit return type on setter — avoids type mismatch
-         console.log("[QueriesStore] Created query:", newQuery)
           set(state => ({
             queries:   [newQuery, ...state.queries],
             isLoading: false,
@@ -360,7 +356,6 @@ export const useQueriesStore = create<QueriesStoreType>()(
 
       syncWithWeaviate: async (userId) => {
         try {
-          console.log("[QueriesStore] Weaviate sync for user:", userId)
           const res = await fetch("/api/weaviate/sync-queries", {
             method:      "POST",
             headers:     { "Content-Type": "application/json" },

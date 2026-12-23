@@ -14,7 +14,6 @@ export async function GET(request: NextRequest) {
     const user = await getCurrentUser()
     if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
 
-    console.log(`[DataQuality] Assessing for user: ${user.$id}`)
 
     //  userId from auth session only — not from query string
     const analytics = await analyticsService.getAnalytics(user.$id)

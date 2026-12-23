@@ -122,7 +122,6 @@ export class DriftAlertService {
         await this.sendEmailAlert(userId, critical, high)
         alertsFired++
       } else if (this.config.emailEnabled) {
-        console.info("[DriftAlertService] Email channel disabled")
       }
     } catch (err) {
       const msg = `Email alert failed: ${err instanceof Error ? err.message : String(err)}`
@@ -205,7 +204,6 @@ export class DriftAlertService {
     const resendKey = process.env.RESEND_API_KEY
     const sender = getNotificationEmailSender()
     if (!resendKey || !sender) {
-      console.info("[DriftAlertService] Email channel disabled")
       return
     }
 
@@ -244,7 +242,6 @@ export class DriftAlertService {
       throw new Error(`Resend API ${res.status}: ${JSON.stringify(err)}`)
     }
 
-    console.log(`[DriftAlertService] Email sent to ${userEmail} — ${totalAlerts} alerts`)
   }
 
   private buildEmailHtml(critical: DriftAlert[], high: DriftAlert[]): string {
@@ -325,7 +322,6 @@ export class DriftAlertService {
     })
 
     if (!res.ok) throw new Error(`Webhook ${res.status}: ${res.statusText}`)
-    console.log(`[DriftAlertService] Webhook fired — ${alerts.length} alerts`)
   }
 
   // ── Appwrite storage for in-app notifications ──────────────────────────────

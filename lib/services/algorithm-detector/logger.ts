@@ -7,7 +7,7 @@ export class StructuredDetectorLogger implements IDetectorLogger {
 
   constructor(
     private readonly context = "AlgorithmDetector",
-    private readonly minLevel: LogLevel = "info"
+    private readonly minLevel: LogLevel = "warn"
   ) {}
 
   private log(level: LogLevel, category: string, message: string, data?: Record<string, unknown>): void {

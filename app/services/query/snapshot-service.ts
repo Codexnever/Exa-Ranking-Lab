@@ -63,13 +63,11 @@ export class SnapshotService {
     if (queryId) queries.push(Query.equal("queryId", queryId))
     if (userId)  queries.push(Query.equal("userId",  userId))
 
-    console.log(`[SnapshotService] Paginated fetch: page=${page}, limit=${limit}`)
 
     const response = await databases.listDocuments(DATABASE_ID, COLLECTIONS.SNAPSHOTS, queries)
     const total      = response.total
     const totalPages = Math.ceil(total / limit)
 
-    console.log(`[SnapshotService] Paginated: ${response.documents.length}/${total}`)
 
     return {
       data:       response.documents.map(doc => transformSnapshotDocument(doc, false)),
@@ -107,7 +105,6 @@ export class SnapshotService {
       if (queryId) baseQueries.push(Query.equal("queryId", queryId))
       if (userId)  baseQueries.push(Query.equal("userId",  userId))
 
-      console.log(`[SnapshotService] Analytics fetch: limit=${limit}, userId=${userId ?? "all"}`)
 
       const documents: any[] = []
       let cursor: string | undefined
@@ -132,7 +129,6 @@ export class SnapshotService {
         )
       }
 
-      console.log(`[SnapshotService] Analytics: ${documents.length} snapshots`)
       return documents.map(doc => transformSnapshotDocument(doc, false))
     } catch (err) {
       console.error(`[SnapshotService] getSnapshots failed (userId=${userId}, queryId=${queryId}):`, err)
@@ -148,7 +144,6 @@ export class SnapshotService {
     const snapshotHash = this.generateSnapshotHash(snapshot.results)
     const now          = new Date()
 
-    console.log(`[SnapshotService] Creating snapshot for query ${snapshot.queryId}, hash: ${snapshotHash}`)
 
     // ── Deduplication (remote + local) ────────────────────────────────────
     const DEDUP_WINDOW_MS = 120_000 // 2 minutes
@@ -163,7 +158,6 @@ export class SnapshotService {
         return this.generateSnapshotHash(s.results) === snapshotHash
       })
       if (duplicate) {
-        console.log(`[SnapshotService] Duplicate detected (local): ${duplicate.id}`)
         return duplicate
       }
 
@@ -195,14 +189,12 @@ export class SnapshotService {
       const existing = transformSnapshotDocument(doc, false)
       const age      = now.getTime() - new Date(existing.timestamp).getTime()
       if (this.generateSnapshotHash(existing.results) === snapshotHash && age < DEDUP_WINDOW_MS) {
-        console.log(`[SnapshotService] Duplicate detected (remote): ${doc.$id}`)
         return existing
       }
     }
 
     // ── No duplicate — create new ─────────────────────────────────────────
     const id = ID.unique()
-    console.log(`[SnapshotService] Creating new snapshot: ${id}`)
 
     // ✅ Explicit field list — no accidental spread of extra properties
     const doc = await databases.createDocument(
@@ -222,7 +214,6 @@ export class SnapshotService {
       }
     )
 
-    console.log(`[SnapshotService] Snapshot created: ${id}`)
     return transformSnapshotDocument(doc, false)
   }
 

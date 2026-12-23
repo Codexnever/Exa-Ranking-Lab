@@ -39,10 +39,6 @@ export default function CompareRankings() {
     if (user?.$id && !isInitialized && isHydrated) {
       const initializeData = async () => {
         try {
-          console.log('[Compare] Initializing data for user:', user.$id, {
-            currentSnapshots: allSnapshots.length,
-            isHydrated
-          })
 
           //  Check if data is empty and refresh if needed
           await checkAndRefreshIfEmpty(user.$id)
@@ -54,7 +50,6 @@ export default function CompareRankings() {
           ])
 
           setIsInitialized(true)
-          console.log('[Compare] Data initialized successfully')
         } catch (error) {
           console.error('[Compare] Failed to initialize data:', error)
 

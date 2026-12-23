@@ -25,9 +25,6 @@ async function getSingleDriftHandler(
       );
     }
 
-    console.log(
-      `[Drift API] Single query analysis for: ${queryid}, user: ${userId}`
-    );
 
     // Measures the entire API request.
     const routeStartTime = performance.now();
@@ -82,9 +79,6 @@ async function getSingleDriftHandler(
     const snapshots = snapshotsResult.value;
     const snapshotFetchMs = snapshotsResult.elapsedMs;
 
-    console.log(
-      `[Drift API] Found ${snapshots.length} snapshots for query ${queryid}`
-    );
 
     // ─────────────────────────────────────────────────────────────────────
     // Not enough data for a comparison
@@ -178,75 +172,12 @@ async function getSingleDriftHandler(
     const routeProcessingTime =
       performance.now() - routeStartTime;
 
-    console.log(
-      `[Drift API] Single query analysis completed — ` +
-      `drift computation: ${driftResult.totalProcessingTime.toFixed(2)}ms, ` +
-      `measured drift wall time: ${driftCalculationMs.toFixed(2)}ms, ` +
-      `full request: ${routeProcessingTime.toFixed(2)}ms, ` +
-      `cache hit rate: ${(requestCacheHitRate * 100).toFixed(1)}%`
-    );
 
     // ─────────────────────────────────────────────────────────────────────
     // Performance diagnostics
     // ─────────────────────────────────────────────────────────────────────
 
     if (process.env.PERFORMANCE_DEBUG === "true") {
-      console.info(
-        "[Drift API] Single-query timing",
-        {
-          queryId: queryid,
-
-          queryLoadMs: Math.round(queryLoadMs),
-
-          snapshotFetchMs: Math.round(snapshotFetchMs),
-
-          driftCalculationMs: Math.round(driftCalculationMs),
-
-          analyzeDriftReportedMs: Math.round(
-            driftResult.totalProcessingTime
-          ),
-
-          totalMs: Math.round(routeProcessingTime),
-
-          embeddingRequests:
-            cacheAfter.totalRequests -
-            cacheBefore.totalRequests,
-
-          embeddingKeyLookups:
-            cacheAfter.embeddingKeyLookups -
-            cacheBefore.embeddingKeyLookups,
-
-          l1Hits,
-
-          redisHits,
-
-          cacheMisses,
-
-          cacheHits,
-
-          cacheLookups,
-
-          requestCacheHitRate: Number(
-            requestCacheHitRate.toFixed(4)
-          ),
-
-          providerLoadOperations:
-            cacheAfter.providerLoadOperations -
-            cacheBefore.providerLoadOperations,
-
-          providerInputs:
-            cacheAfter.providerInputs -
-            cacheBefore.providerInputs,
-
-          inflightHits:
-            cacheAfter.inflightHits -
-            cacheBefore.inflightHits,
-
-          redisFailures:
-            cacheAfter.redisFailures -
-            cacheBefore.redisFailures,
-        }
-      );
     }
 
     // ─────────────────────────────────────────────────────────────────────

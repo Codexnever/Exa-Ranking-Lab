@@ -13,7 +13,6 @@ async function getDriftHandler(request: NextRequest, context: SecurityContext) {
     const forceRefresh = searchParams.get("refresh") === "true";
     const userId = context.user.$id;
 
-    console.log(`[Drift API] Starting analysis for user: ${userId}, forceRefresh: ${forceRefresh}`);
     const startTime = performance.now();
 
     const snapshotFetchStartedAt = performance.now();
@@ -23,7 +22,6 @@ async function getDriftHandler(request: NextRequest, context: SecurityContext) {
     ]);
     const snapshotFetchMs = performance.now() - snapshotFetchStartedAt;
 
-    console.log(`[Drift API] Found ${queries.length} queries, ${snapshots.length} snapshots`);
 
     if (queries.length === 0) {
       const totalMs = performance.now() - startTime;
@@ -60,21 +58,6 @@ async function getDriftHandler(request: NextRequest, context: SecurityContext) {
     // Sort by latest drift score (highest drift first)
     driftResults.sort((a, b) => (b.latestDrift || 0) - (a.latestDrift || 0));
 
-    console.log(`[Drift API] Analysis completed in ${totalProcessingTime.toFixed(2)}ms`);
-    if (process.env.PERFORMANCE_DEBUG === "true") console.info("[Drift API] Timing (approximate process deltas)", {
-      snapshotFetchMs: Math.round(snapshotFetchMs),
-      driftCalculationMs: Math.round(driftCalculationMs),
-      totalMs: Math.round(totalProcessingTime),
-      embeddingRequests: cacheAfter.totalRequests - cacheBefore.totalRequests,
-      embeddingKeyLookups: cacheAfter.embeddingKeyLookups - cacheBefore.embeddingKeyLookups,
-      l1Hits: cacheAfter.l1Hits - cacheBefore.l1Hits,
-      redisHits: cacheAfter.redisHits - cacheBefore.redisHits,
-      cacheMisses: cacheAfter.totalMisses - cacheBefore.totalMisses,
-      providerLoadOperations: cacheAfter.providerLoadOperations - cacheBefore.providerLoadOperations,
-      providerInputs: cacheAfter.providerInputs - cacheBefore.providerInputs,
-      inflightHits: cacheAfter.inflightHits - cacheBefore.inflightHits,
-      redisFailures: cacheAfter.redisFailures - cacheBefore.redisFailures,
-    });
 
     return NextResponse.json(
       {
