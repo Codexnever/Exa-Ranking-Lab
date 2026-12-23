@@ -29,12 +29,12 @@ export default function AuthForm() {
     try {
       if (isSignUp) {
         await register(formData.email, formData.password, formData.name)
-        toast.success("Account created! Redirecting...")
+        toast.success("Account created! Redirecting...", { id: "auth-register" })
       } else {
         await login(formData.email, formData.password)
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Authentication failed")
+      toast.error(error instanceof Error ? error.message : "Authentication failed", { id: "auth-error" })
     } finally {
       setFormLoading(false)
     }

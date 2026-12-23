@@ -38,7 +38,7 @@ function safeDomain(url: string): string {
 
 export default function QueryMonitor() {
   const { user } = useAuth()
-  const { call: secureCall } = useSecureApi({ showErrorToast: true })
+  const { call: secureCall } = useSecureApi({ showErrorToast: false })
 
   const queries        = useQueriesStore(state => state.queries)        ?? []
   const runQuery       = useQueriesStore(state => state.runQuery)

@@ -222,12 +222,12 @@ export const useQueriesStore = create<QueriesStoreType>()(
             isLoading: false,
             error:     null,
           }))
-          toast.success(`Query "${local.name}" executed successfully`)
+          // run callers own outcome toasts
           return result
         } catch (err) {
           const message = err instanceof Error ? err.message : "Failed to run query"
           set({ error: message, isLoading: false })
-          toast.error(`Failed to run query: ${message}`)
+          // run callers own outcome toasts
           throw err
         }
       },

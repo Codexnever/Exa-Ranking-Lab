@@ -100,11 +100,9 @@ export default function QueryBuilder() {
       const freshAllSnapshots = useSnapshotsStore.getState().allSnapshots;
       calculateAnalytics(freshAllSnapshots);
       
-      toast.success("Query created successfully!");
       console.log('[QueryBuilder] Query created and analytics updated');
     } catch (error) {
       console.error('[QueryBuilder] Failed to create query:', error);
-      toast.error("Failed to create query");
     }
   };
 
@@ -155,11 +153,9 @@ export default function QueryBuilder() {
       const freshAllSnapshots = useSnapshotsStore.getState().allSnapshots;
       calculateAnalytics(freshAllSnapshots);
       
-      toast.success("Query deleted successfully!");
       console.log('[QueryBuilder] Query deleted and analytics updated');
     } catch (error) {
       console.error('[QueryBuilder] Failed to delete query:', error);
-      toast.error("Failed to delete query");
     }
   };
 
@@ -189,11 +185,9 @@ export default function QueryBuilder() {
       calculateAnalytics(freshAllSnapshots);
       
       setEditingQuery(null);
-      toast.success("Query updated successfully!");
       console.log('[QueryBuilder] Query updated and analytics refreshed');
     } catch (error) {
       console.error('[QueryBuilder] Failed to update query:', error);
-      toast.error("Failed to update query");
     }
   };
 

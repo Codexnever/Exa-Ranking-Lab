@@ -7,6 +7,7 @@ import {
   useState,
   startTransition,
   useCallback,
+  useRef,
 } from "react";
 import { toast } from "sonner";
 import type { AuthContextType } from "@/types/type";
@@ -34,6 +35,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [initializing, setInitializing] = useState(true); // true until first session check completes
   const [loading, setLoading] = useState(false);          // true only during login/logout/register actions
   const router = useRouter();
+  const authInFlight = useRef(false);
 
   /**
    * Fetches current session from /api/verify-session.
@@ -122,6 +124,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // ─── Login ─────────────────────────────────────────────────────────────────
   const loginFn = async (email: string, password: string) => {
+    if (authInFlight.current) return;
+    authInFlight.current = true;
     setLoading(true);
     try {
       await login(email, password);
@@ -133,7 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error("Session not established after login");
       }
 
-      toast.success("Logged in!");
+      toast.success("Logged in!", { id: "auth-login" });
 
       const returnTo = getSafeReturnTo(
         new URLSearchParams(window.location.search).get("returnTo")
@@ -144,16 +148,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         router.replace(returnTo);
       });
     } catch (err) {
-      toast.error("Login failed");
+      // AuthForm owns auth error toasts.
       console.error("[Auth] Login error:", err);
       throw err;
     } finally {
+      authInFlight.current = false;
       setLoading(false);
     }
   };
 
   // ─── Register ──────────────────────────────────────────────────────────────
   const registerFn = async (email: string, password: string, name: string) => {
+    if (authInFlight.current) return;
+    authInFlight.current = true;
     setLoading(true);
     try {
       await register(email, password, name);
@@ -172,10 +179,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         router.replace(returnTo);
       });
     } catch (err) {
-      toast.error("Registration failed");
       console.error("[Auth] Register error:", err);
       throw err;
     } finally {
+      authInFlight.current = false;
       setLoading(false);
     }
   };
@@ -193,8 +200,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         router.replace("/auth");
       });
     } catch (err) {
-      toast.error("Logout failed");
       console.error("[Auth] Logout error:", err);
+      throw err; // caller owns toast; avoids false success
     } finally {
       setLoading(false);
     }

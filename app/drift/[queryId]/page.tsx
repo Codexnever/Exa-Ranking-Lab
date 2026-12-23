@@ -83,7 +83,7 @@ export default function QueryDriftPage({
   const [loading,     setLoading]     = useState(true);
   const [error,       setError]       = useState<string | null>(null);
 
-  const { call: secureCall } = useSecureApi({ showErrorToast: true });
+  const { call: secureCall } = useSecureApi({ showErrorToast: false });
 
   const handleBack = () => router.push("/drift");
 

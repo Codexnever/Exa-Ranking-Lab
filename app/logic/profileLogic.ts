@@ -50,7 +50,7 @@ export function useProfileLogic(user: any, logout: any) {
   const handleUpdateProfile = async (data: { name: string; email: string; avatar: string }) => {
     setLoading(true)
     try {
-      toast.success("Profile updated successfully!")
+      void data; toast.info("Profile editing is not available yet — nothing was saved.")
     } catch (error) {
       toast.error("Failed to update profile")
     } finally {

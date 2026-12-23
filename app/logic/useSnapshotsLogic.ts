@@ -55,7 +55,7 @@ export function useSnapshotsLogic() {
   const [selectedQueryId, setSelectedQueryId] = useState<string>("")
   const [creating, setCreating]               = useState(false)
 
-  const { call, loading } = useSecureApi({ showErrorToast: true, showSuccessToast: false })
+  const { call, loading } = useSecureApi({ showErrorToast: false, showSuccessToast: false })
 
   // ── Initial data fetch ────────────────────────────────────────────────────
   useEffect(() => {

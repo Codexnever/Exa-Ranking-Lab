@@ -273,9 +273,10 @@ export function useSettingsLogic() {
     }
 
     setIsExporting(true)
+    let loadingId: string | number | undefined
     
     try {
-      const loadingId = toast.loading("Generating data export...")
+      loadingId = toast.loading("Generating data export...")
       
       const userQueries = queries.filter(q => q.userId === user.$id)
       const userSnapshots = allSnapshots.filter(s => s.userId === user.$id)
@@ -334,7 +335,7 @@ const exportData: ExportData = {
           }
         } catch (pdfError) {
           console.warn("PDF export failed, using JSON fallback:", pdfError)
-          toast.info("PDF export failed, generating JSON instead...")
+          toast.info("PDF export failed, generating JSON instead...", { id: loadingId })
         }
       }
       
@@ -351,7 +352,7 @@ const exportData: ExportData = {
     } catch (error) {
       console.error("Export failed:", error)
       const message = error instanceof Error ? error.message : "Unknown error"
-      toast.error(`Failed to export data: ${message}`)
+      toast.error(`Failed to export data: ${message}`, loadingId !== undefined ? { id: loadingId } : undefined)
     } finally {
       setIsExporting(false)
     }
