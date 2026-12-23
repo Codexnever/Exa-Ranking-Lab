@@ -18,6 +18,7 @@ describe("EnhancedAnalyticsService orchestration", () => {
       getCacheStats: () => ({
         totalVectors: 1,
       }),
+      isWeaviateConnected: () => true,
     } as never)
 
     ;(
@@ -39,6 +40,7 @@ describe("EnhancedAnalyticsService orchestration", () => {
     expect(detectContentAnomalies).toHaveBeenCalledWith(
       "user-1",
       30 * 24 * 60 * 60 * 1000,
+      undefined,
     )
 
     const contentAnomalies =
