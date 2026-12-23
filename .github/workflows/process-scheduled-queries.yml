@@ -17,7 +17,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: "npm"
 
       - name: Install dependencies
@@ -39,4 +39,4 @@ jobs:
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
           UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
           EMBEDDING_CACHE_TTL_SECONDS: ${{ secrets.EMBEDDING_CACHE_TTL_SECONDS }}
-        run: npx tsx scripts/process-scheduled.ts
+        run: npx --yes tsx@4.23.0 scripts/process-scheduled.ts
