@@ -1,5 +1,10 @@
 # Exa Ranking Lab
 
+[![CI](https://github.com/Codexnever/Exa-Ranking-Lab/actions/workflows/ci.yml/badge.svg)](https://github.com/Codexnever/Exa-Ranking-Lab/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**Live demo:** https://exa-ranking-lab.vercel.app — sign-in is required, and you add your own Exa API key in Settings after signing in. There is no public guest account yet.
+
 Exa Ranking Lab is a search-quality observability and evaluation workspace for tracking ranking change, measuring judged relevance, diagnosing document movement across recorded retrieval stages, and comparing search strategies on frozen benchmarks.
 
 ## Why it exists
@@ -75,8 +80,11 @@ The decomposer also uses the same canonical document identity when calculating n
 Requirements: Node.js 22, npm, and an Appwrite project for persisted runtime workflows.
 
 ```bash
+git clone https://github.com/Codexnever/Exa-Ranking-Lab.git
+cd Exa-Ranking-Lab
 npm ci
 cp .env.example .env.local
+# Windows PowerShell: Copy-Item .env.example .env.local
 # Fill the required Appwrite values in .env.local
 npm run provision:evaluation-schema -- --dry-run
 npm run provision:evaluation-schema
@@ -89,15 +97,17 @@ Open http://localhost:3000. Appwrite clients initialize lazily, so type checking
 
 `.env.example` is grouped by subsystem. The important classes are:
 
-| Class                 | Variables                                                                                                                                       | When required                                       |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Core runtime          | `NEXT_PUBLIC_APPWRITE_ENDPOINT`, `NEXT_PUBLIC_APPWRITE_PROJECT_ID`, `NEXT_PUBLIC_APPWRITE_DATABASE_ID`, `APPWRITE_API_KEY`, core collection IDs | Authentication and persisted application operations |
-| Evaluation            | evaluation dataset/query/judgment/run collection IDs                                                                                            | Frozen benchmark workflows                          |
-| Stage trace           | stage trace header/document collection IDs                                                                                                      | Trace capture and stage diagnosis                   |
-| Strategy              | strategy/execution/document collection IDs                                                                                                      | Strategy Lab persistence                            |
-| Optional providers    | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `WEAVIATE_*`, `RESEND_API_KEY`                                                                              | Only their embedding, vector, or notification paths |
-| Scheduling/deployment | `CRON_SECRET`, `APP_URL`, `NEXT_PUBLIC_APP_URL`                                                                                                 | Scheduled jobs and deployed callbacks               |
-| Provisioning only     | server Appwrite API key and database/project configuration                                                                                      | Schema provisioning scripts                         |
+| Class | Variables | When required |
+| --- | --- | --- |
+| Core runtime | `NEXT_PUBLIC_APPWRITE_ENDPOINT`, `NEXT_PUBLIC_APPWRITE_PROJECT_ID`, `NEXT_PUBLIC_APPWRITE_DATABASE_ID`, `APPWRITE_DATABASE_ID`, `APPWRITE_API_KEY`, `COLLECTION_USERS`, `COLLECTION_QUERIES`, `COLLECTION_SNAPSHOTS`, `COLLECTION_FEEDBACK`, `COLLECTION_ANALYTICS`, `COLLECTION_NOTIFICATIONS`, `COLLECTION_API_USAGE`, `NEXT_PUBLIC_COLLECTION_ACCESS_LOGS`, `NEXT_PUBLIC_COLLECTION_SETTINGS` | Authentication and persisted application operations |
+| Exa | `EXA_API_KEY` (optional deployment default) | Normally each user adds their own Exa key in Settings; set this only for a deployment-wide default |
+| Evaluation | `COLLECTION_EVALUATION_DATASETS`, `COLLECTION_EVALUATION_QUERIES`, `COLLECTION_EVALUATION_QUERY_CONFIGS`, `COLLECTION_RELEVANCE_JUDGMENTS`, `COLLECTION_RELEVANCE_JUDGMENT_PAYLOADS`, `COLLECTION_EVALUATION_PAYLOAD_CHUNKS`, `COLLECTION_EVALUATION_RUNS`, `COLLECTION_EVALUATION_RUN_QUERIES` | Frozen benchmark workflows |
+| Stage trace | `COLLECTION_EVALUATION_STAGE_TRACES`, `COLLECTION_EVALUATION_STAGE_TRACE_DOCUMENTS` | Trace capture and stage diagnosis |
+| Strategy | `COLLECTION_EVALUATION_STRATEGIES`, `COLLECTION_EVALUATION_STRATEGY_EXECUTIONS`, `COLLECTION_EVALUATION_STRATEGY_EXECUTION_DOCUMENTS` | Strategy Lab persistence |
+| Cache / vector analytics (optional) | `COLLECTION_EMBEDDING_CACHE`, `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_QUANTIZATION`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `EMBEDDING_CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_DEBUG`, `PERFORMANCE_DEBUG` | Only semantic/vector analysis and embedding-cache paths |
+| Optional providers | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `COHERE_API_KEY`, `RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` | Only their embedding, reranking, or notification paths |
+| Scheduling/deployment | `CRON_SECRET`, `APP_URL`, `NEXT_PUBLIC_APP_URL` | Scheduled jobs and deployed callbacks |
+| Provisioning only | Server Appwrite API key and database/project configuration | Schema provisioning scripts |
 
 Exa credentials are normally managed through the authenticated Settings workflow. Optional embedding/vector credentials are not required for core evaluation startup. Never commit `.env.local`.
 
@@ -320,7 +330,7 @@ Response-time summaries average valid saved search timings, not page-loading dur
 
 For server-side embedding diagnostics, set `EMBEDDING_CACHE_DEBUG=true` in your local server environment and restart Node. Logs appear in the server terminal, not the browser. `REDIS_READ_START/END` report requested/hit/miss counts; `REDIS_WRITE_START/END` distinguish attempted from acknowledged writes. Failures produce `REDIS_ERROR` or `REDIS_TIMEOUT`; L1 hits can avoid Redis entirely. Keys and input identities are fingerprinted; no text or vectors are logged. Disable the flag after investigation. AI operations that actually request embeddings can exercise this cache; a cached Analytics response may not. Traditional Analytics does not use it.
 
-AI health reflects recent client-observed API operations, not a continuous database probe. “Not checked” differs from a failed operation, and missing vector inventory is not zero. The separate system-health score is a project heuristic; see [health and timing details](DEVELOPER.md#analytics-health-and-timing-contract).
+AI health reflects recent client-observed API operations, not a continuous database probe. “Not checked” differs from a failed operation, and missing vector inventory is not zero. The separate system-health score is a project heuristic; see the [architecture overview](docs/ARCHITECTURE.md).
 
 * `0`: accepted not relevant; `1`: accepted relevant; `2`: accepted highly relevant.
 * **Unjudged is not irrelevant.** Unjudged results occupy ranking positions for nDCG but never become grade 0 truth.
@@ -335,7 +345,7 @@ AI health reflects recent client-observed API operations, not a continuous datab
 
 ## Screenshots
 
-Release screenshots must be captured from a configured runtime or verified deployment. They are intentionally not fabricated in source control when Appwrite/auth/browser infrastructure is unavailable. The required views are tracked in [the release checklist](docs/RELEASE_CHECKLIST.md).
+Screenshots are not included yet. They will be captured from a configured runtime or the verified deployment rather than fabricated. Until then, use the live demo above (sign-in required) or run the demo evaluation flow locally.
 
 ## Security and provenance
 
@@ -355,4 +365,16 @@ Evaluation APIs are owner scoped and reject foreign datasets, runs, traces, stra
 
 The Phase 1–12 product roadmap is feature-complete. Phase 13 adds release engineering, reproducible environment documentation, lazy runtime configuration, CI, demo assets, and verification gates. A release is only declared ready after live Appwrite schema, authentication, smoke-flow, screenshot, and deployment validation complete.
 
-Detailed policy and storage documentation lives in [DEVELOPER.md](DEVELOPER.md).
+This repository is public and usable, but no tagged release has been cut yet; treat `main` as the current development version.
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, verification commands, and pull-request expectations, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards. For architecture and metric semantics, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [DEVELOPER.md](DEVELOPER.md).
+
+## Security
+
+Please do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md) for how to report one.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

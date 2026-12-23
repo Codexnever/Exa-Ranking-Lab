@@ -2,6 +2,20 @@
   "name": "exa-ranking-lab",
   "version": "0.1.0",
   "private": true,
+  "description": "Search-quality observability and evaluation workspace for ranking drift, frozen human benchmarks, and stage traces.",
+  "license": "MIT",
+  "author": "Chaitanya Kulthe",
+  "homepage": "https://exa-ranking-lab.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Codexnever/Exa-Ranking-Lab.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Codexnever/Exa-Ranking-Lab/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
     "check-types": "tsc --noEmit",
