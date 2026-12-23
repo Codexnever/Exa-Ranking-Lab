@@ -115,7 +115,7 @@ Open http://localhost:3000 on a desktop browser (small screens are blocked by de
 | Cache / vector analytics (optional) | `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_QUANTIZATION`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `EMBEDDING_CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_DEBUG`, `PERFORMANCE_DEBUG` | Only semantic/vector analysis and embedding-cache paths |
 | Optional providers | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` | Only their embedding or notification paths |
 | Algorithm events | `COLLECTION_ALGORITHM_EVENTS` (defaults to `algorithm_events`) | Algorithm-change detection; provision with `npm run provision:algorithm-events-v2` |
-| Scheduling/deployment | `CRON_SECRET`, `APP_URL`, `NEXT_PUBLIC_APP_URL` | Scheduled jobs and deployed callbacks |
+| Scheduling/deployment | `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`, `CRON_SECRET`, `APP_URL`, `NEXT_PUBLIC_APP_URL` | QStash-scheduled monitor/drift runs (see [docs/SCHEDULING.md](docs/SCHEDULING.md)); GitHub Actions is a fallback |
 | Provisioning only | Server Appwrite API key and database/project configuration | Schema provisioning scripts |
 
 Exa credentials are normally managed through the authenticated Settings workflow. Optional embedding/vector credentials are not required for core evaluation startup. Never commit `.env.local`.

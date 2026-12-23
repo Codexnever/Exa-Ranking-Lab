@@ -2,7 +2,8 @@
 import { NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS } from "@/app/server/appwrite/appwrite-server"
-import { timingSafeEqual } from "crypto"
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto"
+import { Redis } from "@upstash/redis"
 import { Query } from "node-appwrite"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import type { QueryConfig, SearchResult } from "@/types/type"
@@ -21,6 +22,13 @@ import {
 const MAX_QUERIES_PER_RUN = 30
 const BATCH_SIZE          = 3
 const BATCH_DELAY_MS      = 500
+const LOCK_KEY            = "cron:process-scheduled:lock"
+const LOCK_TTL_SECONDS    = 15 * 60
+
+// Vercel function ceiling for this route. 60s is safe on every plan; raise
+// only if the deployment plan allows longer functions.
+export const maxDuration = 60
+export const dynamic = "force-dynamic"
 
 // ─── Weaviate singleton ────────────────────────────────────────────────────────
 
@@ -72,23 +80,147 @@ function overdueSortKey(query: QueryConfig): number {
 }
 
 // ─── Auth check ───────────────────────────────────────────────────────────────
+// Two callers are accepted:
+//  1. QStash (preferred scheduler): Upstash-Signature JWT, verified against
+//     QSTASH_CURRENT_SIGNING_KEY / QSTASH_NEXT_SIGNING_KEY per
+//     https://upstash.com/docs/qstash/howto/signature
+//  2. Bearer CRON_SECRET: GitHub Actions fallback and the manual trigger.
 
-function isAuthorized(request: NextRequest): boolean {
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8")
+  const bb = Buffer.from(b, "utf8")
+  return ab.length === bb.length && timingSafeEqual(ab, bb)
+}
+
+function isCronSecretAuthorized(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
-  if (!secret) {
-    console.error("[Cron] ❌ CRON_SECRET env var not set — rejecting all requests")
-    return false
-  }
+  if (!secret) return false
   const authHeader = request.headers.get("authorization")
-  if (!authHeader) {
-    console.error("[Cron] ❌ No Authorization header in request")
+  if (!authHeader) return false
+  return timingSafeStringEqual(`Bearer ${secret}`, authHeader)
+}
+
+function base64UrlDecode(segment: string): Buffer {
+  return Buffer.from(segment.replace(/-/g, "+").replace(/_/g, "/"), "base64")
+}
+
+function verifyQStashSignature(
+  signature: string,
+  rawBody: string,
+  expectedUrl: string,
+  signingKeys: string[],
+  nowSeconds = Math.floor(Date.now() / 1000),
+): boolean {
+  const parts = signature.split(".")
+  if (parts.length !== 3) return false
+  const [headerSeg, payloadSeg, signatureSeg] = parts
+
+  let header: { alg?: string }
+  let payload: { iss?: string; sub?: string; exp?: number; nbf?: number; body?: string }
+  try {
+    header = JSON.parse(base64UrlDecode(headerSeg).toString("utf8"))
+    payload = JSON.parse(base64UrlDecode(payloadSeg).toString("utf8"))
+  } catch {
     return false
   }
-  const expected = Buffer.from(`Bearer ${secret}`, "utf8"); const received = Buffer.from(authHeader, "utf8"); const matches = expected.length === received.length && timingSafeEqual(expected, received)
-  if (!matches) {
-    console.error("[Cron] ❌ Authorization header does not match CRON_SECRET")
+  if (header.alg !== "HS256") return false
+  if (payload.iss !== "Upstash") return false
+  if (payload.sub !== expectedUrl) return false
+  if (typeof payload.exp !== "number" || payload.exp < nowSeconds) return false
+  if (typeof payload.nbf === "number" && payload.nbf > nowSeconds + 5) return false
+
+  const bodyHash = createHash("sha256").update(rawBody, "utf8").digest()
+  const claimed = typeof payload.body === "string" ? base64UrlDecode(payload.body) : Buffer.alloc(0)
+  if (claimed.length !== bodyHash.length || !timingSafeEqual(claimed, bodyHash)) return false
+
+  const signingInput = `${headerSeg}.${payloadSeg}`
+  const received = base64UrlDecode(signatureSeg)
+  return signingKeys.some(key => {
+    if (!key) return false
+    const expected = createHmac("sha256", key).update(signingInput, "utf8").digest()
+    return expected.length === received.length && timingSafeEqual(expected, received)
+  })
+}
+
+async function isAuthorized(request: NextRequest): Promise<boolean> {
+  const signature = request.headers.get("upstash-signature")
+  if (signature) {
+    const keys = [
+      process.env.QSTASH_CURRENT_SIGNING_KEY ?? "",
+      process.env.QSTASH_NEXT_SIGNING_KEY ?? "",
+    ].filter(Boolean)
+    if (keys.length === 0) {
+      console.error("[Cron] QStash signature present but signing keys are not configured")
+      return false
+    }
+    const rawBody = await request.clone().text()
+    // sub must be the exact destination URL QStash was given. APP_URL is the
+    // canonical deployed origin; fall back to the request URL.
+    const appUrl = process.env.APP_URL?.replace(/\/$/, "")
+    const expectedUrl = appUrl
+      ? `${appUrl}/api/cron/process-scheduled`
+      : request.nextUrl.toString()
+    const ok = verifyQStashSignature(signature, rawBody, expectedUrl, keys)
+    if (!ok) console.error("[Cron] QStash signature verification failed")
+    return ok
   }
-  return matches
+  if (!process.env.CRON_SECRET) {
+    console.error("[Cron] CRON_SECRET env var not set — rejecting Bearer requests")
+    return false
+  }
+  return isCronSecretAuthorized(request)
+}
+
+// ─── Run lock ─────────────────────────────────────────────────────────────────
+// Prevents overlapping runs (QStash retry + manual trigger, etc.) from
+// double-snapshotting. Uses Upstash Redis when configured (cross-instance),
+// otherwise an in-process flag (single instance only).
+
+let inProcessLock = false
+
+async function acquireRunLock(): Promise<(() => Promise<void>) | null> {
+  const url = process.env.UPSTASH_REDIS_REST_URL
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN
+  if (url && token) {
+    try {
+      const redis = new Redis({ url, token })
+      const lockToken = randomUUID()
+      const acquired = await redis.set(LOCK_KEY, lockToken, { nx: true, ex: LOCK_TTL_SECONDS })
+      if (acquired !== "OK") return null
+      return async () => {
+        try {
+          const current = await redis.get<string>(LOCK_KEY)
+          if (current === lockToken) await redis.del(LOCK_KEY)
+        } catch (err) {
+          console.error(`[Cron] Failed to release run lock: ${formatError(err)}`)
+        }
+      }
+    } catch (err) {
+      // Redis configured but unreachable: fail closed rather than risk
+      // duplicate snapshots from overlapping runs.
+      console.error(`[Cron] Run lock unavailable: ${formatError(err)}`)
+      return null
+    }
+  }
+  if (inProcessLock) return null
+  inProcessLock = true
+  return async () => { inProcessLock = false }
+}
+
+async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await fn()
+    } catch (err) {
+      lastError = err
+      if (attempt === attempts) break
+      const delayMs = 500 * 2 ** (attempt - 1)
+      console.warn(`[Cron] ${label} attempt ${attempt}/${attempts} failed, retrying in ${delayMs}ms: ${formatError(err)}`)
+      await new Promise(res => setTimeout(res, delayMs))
+    }
+  }
+  throw lastError
 }
 
 // ─── Single query execution ───────────────────────────────────────────────────
@@ -111,7 +243,7 @@ async function executeOneQuery(
 
     console.log(`[Cron:Query] Calling Exa for "${query.name}" — numResults=${filters.numResults}, category=${query.category}`)
 
-    const exaResults = await exaClient.search({
+    const exaResults = await withRetry(`Exa search for "${query.name}"`, () => exaClient.search({
       query:          query.query,
       category:       query.category,
       includeDomains: filters.includeDomains,
@@ -119,7 +251,7 @@ async function executeOneQuery(
       startDate:      filters.startDate,
       endDate:        filters.endDate,
       numResults:     filters.numResults,
-    })
+    }))
 
     const { responseTime, searchTime } = exaResults
     console.log(`[Cron:Query]  Exa returned ${exaResults?.results?.length ?? 0} results for "${query.name}" in ${searchTime ?? responseTime}ms`)
@@ -173,7 +305,7 @@ async function executeOneQuery(
         responseTime:   searchTime ?? responseTime,
         executedAt:     new Date().toISOString(),
         executionType:  "scheduled",
-        source:         "github_actions_cron",
+        source:         "scheduled_cron",
         configHash,
         numRequested:   coverageGap.numRequested,
         numReturned:    coverageGap.numReturned,
@@ -234,11 +366,29 @@ async function handler(request: NextRequest) {
   console.log(`${"=".repeat(60)}\n`)
 
   // ── STEP 2: Auth check ────────────────────────────────────────────────────
-  if (!isAuthorized(request)) {
+  if (!(await isAuthorized(request))) {
     console.error(`[Cron]  Unauthorized — returning 401`)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
   console.log(`[Cron]  Authorization passed`)
+
+  const releaseLock = await acquireRunLock()
+  if (!releaseLock) {
+    console.warn("[Cron] Another scheduled run is already in progress — returning 409")
+    return NextResponse.json(
+      { success: false, error: "Scheduled run already in progress", runId },
+      { status: 409 }
+    )
+  }
+
+  try {
+    return await processScheduled(request, runId, startTime)
+  } finally {
+    await releaseLock()
+  }
+}
+
+async function processScheduled(request: NextRequest, runId: string, startTime: number) {
 
   try {
     // ── STEP 3: Fetch all scheduled queries ──────────────────────────────────
@@ -246,9 +396,9 @@ async function handler(request: NextRequest) {
     const triggerUserId = request.headers.get("x-trigger-user-id")
     const allScheduled = await databaseService.queryService.getAllScheduledQueries()
 
-    // This header is accepted only after CRON_SECRET authorization above. It
+    // This header is accepted only after authorization above (QStash schedule does not set it). It
     // scopes browser-initiated manual runs to the authenticated user, while
-    // GitHub Actions continues to process all users without the header.
+    // QStash/GitHub Actions continue to process all users without the header.
     const scheduled = triggerUserId
       ? allScheduled.filter(query => query.userId === triggerUserId)
       : allScheduled
@@ -511,8 +661,9 @@ async function handler(request: NextRequest) {
 
     console.log(`${"=".repeat(60)}\n`)
 
+    const allFailed = failed.length > 0 && succeeded.length === 0
     return NextResponse.json({
-      success:    true,
+      success:    failed.length === 0,
       runId,
       processed:  due.length,
       succeeded:  succeeded.length,
@@ -520,7 +671,7 @@ async function handler(request: NextRequest) {
       skipped,
       durationMs,
       timestamp:  new Date().toISOString(),
-    })
+    }, { status: allFailed ? 502 : 200 })
 
   } catch (err) {
     const durationMs = Date.now() - startTime
