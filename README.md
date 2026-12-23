@@ -3,7 +3,7 @@
 [![CI](https://github.com/Codexnever/Exa-Ranking-Lab/actions/workflows/ci.yml/badge.svg)](https://github.com/Codexnever/Exa-Ranking-Lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Live demo:** https://exa-ranking-lab.vercel.app — sign-in is required, and you add your own Exa API key in Settings after signing in. There is no public guest account yet.
+**Live demo:** https://exa-ranking-lab.vercel.app — sign-in is required, and you add your own Exa API key in Settings after signing in. There is no public guest account yet. The app is **desktop-only**: phone/small screens see a desktop-only notice and cannot open the app.
 
 Exa Ranking Lab is a search-quality observability and evaluation workspace for tracking ranking change, measuring judged relevance, diagnosing document movement across recorded retrieval stages, and comparing search strategies on frozen benchmarks.
 
@@ -91,7 +91,15 @@ npm run provision:evaluation-schema
 npm run dev
 ```
 
-Open http://localhost:3000. Appwrite clients initialize lazily, so type checking and production compilation do not require live secrets; an actual runtime Appwrite operation fails with a clear missing-variable error until configuration is supplied.
+Open http://localhost:3000 on a desktop browser (small screens are blocked by design).
+
+> **Fresh Appwrite project note:** the provisioner creates the evaluation
+> collections only. Core collections (`users`, `queries`, `snapshots`,
+> `feedback`, `analytics`, `notifications`, `api_usage`, `access_logs`,
+> `settings`) have no provisioning script yet and must already exist in your
+> Appwrite database with the IDs in `.env.local`; a brand-new empty project
+> will not fully run until they are created. See
+> [docs/APPWRITE_SETUP.md](docs/APPWRITE_SETUP.md). Appwrite clients initialize lazily, so type checking and production compilation do not require live secrets; an actual runtime Appwrite operation fails with a clear missing-variable error until configuration is supplied.
 
 ## Environment setup
 
@@ -100,12 +108,13 @@ Open http://localhost:3000. Appwrite clients initialize lazily, so type checking
 | Class | Variables | When required |
 | --- | --- | --- |
 | Core runtime | `NEXT_PUBLIC_APPWRITE_ENDPOINT`, `NEXT_PUBLIC_APPWRITE_PROJECT_ID`, `NEXT_PUBLIC_APPWRITE_DATABASE_ID`, `APPWRITE_DATABASE_ID`, `APPWRITE_API_KEY`, `COLLECTION_USERS`, `COLLECTION_QUERIES`, `COLLECTION_SNAPSHOTS`, `COLLECTION_FEEDBACK`, `COLLECTION_ANALYTICS`, `COLLECTION_NOTIFICATIONS`, `COLLECTION_API_USAGE`, `NEXT_PUBLIC_COLLECTION_ACCESS_LOGS`, `NEXT_PUBLIC_COLLECTION_SETTINGS` | Authentication and persisted application operations |
-| Exa | `EXA_API_KEY` (optional deployment default) | Normally each user adds their own Exa key in Settings; set this only for a deployment-wide default |
+| Exa | (no server variable) | Each user adds their own Exa key in Settings; there is no deployment-wide default key |
 | Evaluation | `COLLECTION_EVALUATION_DATASETS`, `COLLECTION_EVALUATION_QUERIES`, `COLLECTION_EVALUATION_QUERY_CONFIGS`, `COLLECTION_RELEVANCE_JUDGMENTS`, `COLLECTION_RELEVANCE_JUDGMENT_PAYLOADS`, `COLLECTION_EVALUATION_PAYLOAD_CHUNKS`, `COLLECTION_EVALUATION_RUNS`, `COLLECTION_EVALUATION_RUN_QUERIES` | Frozen benchmark workflows |
 | Stage trace | `COLLECTION_EVALUATION_STAGE_TRACES`, `COLLECTION_EVALUATION_STAGE_TRACE_DOCUMENTS` | Trace capture and stage diagnosis |
 | Strategy | `COLLECTION_EVALUATION_STRATEGIES`, `COLLECTION_EVALUATION_STRATEGY_EXECUTIONS`, `COLLECTION_EVALUATION_STRATEGY_EXECUTION_DOCUMENTS` | Strategy Lab persistence |
-| Cache / vector analytics (optional) | `COLLECTION_EMBEDDING_CACHE`, `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_QUANTIZATION`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `EMBEDDING_CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_DEBUG`, `PERFORMANCE_DEBUG` | Only semantic/vector analysis and embedding-cache paths |
-| Optional providers | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `COHERE_API_KEY`, `RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` | Only their embedding, reranking, or notification paths |
+| Cache / vector analytics (optional) | `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_QUANTIZATION`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `EMBEDDING_CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_DEBUG`, `PERFORMANCE_DEBUG` | Only semantic/vector analysis and embedding-cache paths |
+| Optional providers | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` | Only their embedding or notification paths |
+| Algorithm events | `COLLECTION_ALGORITHM_EVENTS` (defaults to `algorithm_events`) | Algorithm-change detection; provision with `npm run provision:algorithm-events-v2` |
 | Scheduling/deployment | `CRON_SECRET`, `APP_URL`, `NEXT_PUBLIC_APP_URL` | Scheduled jobs and deployed callbacks |
 | Provisioning only | Server Appwrite API key and database/project configuration | Schema provisioning scripts |
 

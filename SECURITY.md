@@ -4,7 +4,7 @@
 
 Please do not open a public issue, pull request, or discussion for a security vulnerability, and do not include exploit details or real credentials in public.
 
-Report it privately to the maintainer through GitHub: https://github.com/Codexnever. If GitHub private vulnerability reporting is enabled on this repository, prefer that route (Security tab, then "Report a vulnerability").
+Report it through GitHub private vulnerability reporting: open the repository Security tab and choose "Report a vulnerability" (https://github.com/Codexnever/Exa-Ranking-Lab/security/advisories/new). If that route is unavailable to you, contact the maintainer privately through https://github.com/Codexnever without posting exploit details publicly.
 
 Include, where you can:
 
@@ -13,6 +13,10 @@ Include, where you can:
 - The impact you believe it has
 
 Please give the maintainer a reasonable chance to fix the issue before disclosing it publicly. There is no bug-bounty programme for this project.
+
+## Supported versions
+
+Only the latest `main` branch is supported. There are no tagged releases yet.
 
 ## Scope notes
 

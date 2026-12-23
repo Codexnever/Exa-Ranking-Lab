@@ -27,7 +27,7 @@ import { Toaster } from "sonner"
 export const metadata: Metadata = {
   title: "Exa Ranking Lab",
   description:
-    "Exa Ranking Lab is an open-source developer tool for analyzing and tracking Exa.ai's search ranking performance. Run A/B tests, benchmark changes, and gain insights into your search engine's behavior.",
+    "Search-quality observability and evaluation: ranking drift, frozen human benchmarks, nDCG/MRR, and stage traces for Exa search.",
   keywords: [
     "Exa ranking lab",
     "Exa AI search analytics",
@@ -51,25 +51,22 @@ export const metadata: Metadata = {
     "search performance metrics",
     "exa.ai",
   ],
-  metadataBase: new URL("https://yourdomain.com"),
+  metadataBase: new URL("https://exa-ranking-lab.vercel.app"),
   openGraph: {
     title: "Exa Ranking Lab",
     description:
-      "Exa Ranking Lab is an open-source developer tool for analyzing and tracking Exa.ai's search ranking performance.",
+      "Ranking drift, frozen human benchmarks, nDCG/MRR, and stage traces for Exa search.",
     type: "website",
-    url: "https://yourdomain.com",
-    images: [{ url: "/og-image.png" }],
+    url: "https://exa-ranking-lab.vercel.app",
   },
   twitter: {
-    card: "summary_large_image",
+    card: "summary",
     title: "Exa Ranking Lab",
     description:
-      "Exa Ranking Lab is an open-source developer tool for analyzing and tracking Exa.ai's search ranking performance.",
-    images: ["/og-image.png"],
-    creator: "@ChaitanyaK48841",
+      "Ranking drift, frozen human benchmarks, nDCG/MRR, and stage traces for Exa search.",
+    creator: "@ChaitanyaK57",
   },
   robots: { index: true, follow: true },
-  icons: { icon: "/favicon.ico" },
 }
 
 // ─── Root Layout ─────────────────────────────────────────────────────────────

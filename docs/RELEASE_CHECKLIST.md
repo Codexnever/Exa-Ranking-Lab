@@ -28,8 +28,7 @@
 - [ ] Screenshots are captured from the verified deployment
 
 ## Release operations
-- [ ] Deployment health checked
-- [ ] Git remote configured
-- [ ] `codex/review-project-documentation` pushed
+- [ ] Deployment health checked (live demo loads, desktop-only notice on small screens)
+- [ ] Release commit is on `main` and CI is green for that exact commit
 - [ ] Release notes reviewed
 - [ ] Optional `v1.0.0` tag approved (do not create automatically)

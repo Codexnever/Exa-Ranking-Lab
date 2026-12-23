@@ -6,8 +6,20 @@ This is the short public guide for working on Exa Ranking Lab. For setup and env
 
 - Next.js and React (TypeScript), Node.js 22
 - Appwrite for authentication and persisted application data
-- Exa for search; per-user keys are managed in Settings, with `EXA_API_KEY` as an optional deployment default
-- Optional Weaviate, Upstash Redis, Gemini, OpenAI, and Cohere paths for semantic/vector analytics, caching, embeddings, and reranking
+- Exa for search; per-user keys are managed in Settings; there is no deployment-wide default key
+- Optional Weaviate, Upstash Redis, Gemini, and OpenAI paths for semantic/vector analytics, caching, and embeddings
+
+## Repository map
+
+- `app/` — Next.js routes and pages; `app/api/` route handlers, `app/logic/`
+  page logic hooks, `app/store/` zustand stores, `app/services/` domain services
+- `lib/` — shared services, config, auth context, API client helpers
+- `components/` — UI components (`components/ui/` primitives; toasts are sonner)
+- `scripts/` — Appwrite schema provisioners and scheduled processing
+- `docs/` — architecture, demo script, release status, Appwrite setup
+- Toast ownership: one layer toasts per outcome. Stores own query CRUD,
+  run callers own run outcomes, AuthForm owns auth errors. Do not toast in
+  both a store/logic layer and its caller.
 
 ## Verification
 

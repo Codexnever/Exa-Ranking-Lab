@@ -32,7 +32,7 @@ The system does not combine these signals into a synthetic score or make unsuppo
 ## Storage and providers
 
 - Appwrite stores authentication and persisted application data, including evaluation datasets, judgments, runs, stage traces, and strategies in versioned collections. Provisioning is additive only; see the README.
-- Exa provides search. Credentials are normally per user through Settings; `EXA_API_KEY` is an optional deployment default.
+- Exa provides search. Credentials are per user through Settings; there is no deployment-wide default key.
 - Optional Weaviate storage supports historical analytics and benchmark retrieval. Optional Upstash Redis supports the embedding cache. Optional Gemini, OpenAI, and Cohere credentials enable only their embedding or reranking paths.
 
 ## Security boundaries

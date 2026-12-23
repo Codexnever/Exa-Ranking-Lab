@@ -21,7 +21,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-See the README environment table for which variables each subsystem needs. Exa credentials are normally added per user in Settings; `EXA_API_KEY` is only an optional deployment default.
+See the README environment table for which variables each subsystem needs. Exa credentials are added per user in Settings; there is no deployment-wide default key.
 
 ## Verification
 
