@@ -98,21 +98,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           3. AppShell       — renders Sidebar+Navbar for authenticated pages only;
                               renders nothing extra for /auth (bare page)
         */}
-        <AuthProvider>
-          <AuthGate>
-            <AppShell>
-              {children}
-            </AppShell>
-          </AuthGate>
-        </AuthProvider>
+        {/* App itself is desktop-only: not rendered visibly below `md`.
+            `md:contents` keeps desktop layout exactly as before. */}
+        <div className="hidden md:contents">
+          <AuthProvider>
+            <AuthGate>
+              <AppShell>
+                {children}
+              </AppShell>
+            </AuthGate>
+          </AuthProvider>
 
-        {/* Toaster outside AppShell so toasts show on /auth page too */}
-        <Toaster
-          position="top-right"
-          richColors
-          closeButton
-          duration={4000}
-        />
+          {/* Toaster outside AppShell so toasts show on /auth page too */}
+          <Toaster
+            position="top-right"
+            richColors
+            closeButton
+            duration={4000}
+          />
+        </div>
 
       </body>
     </html>
