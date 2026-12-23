@@ -181,7 +181,7 @@ let inProcessLock = false
 async function acquireRunLock(): Promise<(() => Promise<void>) | null> {
   const url = process.env.UPSTASH_REDIS_REST_URL
   const token = process.env.UPSTASH_REDIS_REST_TOKEN
-  if (url && token) {
+  if (url && token && /^https:\/\//.test(url)) {
     try {
       const redis = new Redis({ url, token })
       const lockToken = randomUUID()
@@ -196,10 +196,11 @@ async function acquireRunLock(): Promise<(() => Promise<void>) | null> {
         }
       }
     } catch (err) {
-      // Redis configured but unreachable: fail closed rather than risk
-      // duplicate snapshots from overlapping runs.
-      console.error(`[Cron] Run lock unavailable: ${formatError(err)}`)
-      return null
+      // Redis is only a cache/lock optimisation: never block a scheduled
+      // run because it is unreachable (stale URL/token, deleted DB, etc.).
+      // Fall through to the in-process lock below and log the cause so the
+      // env can be fixed. A missed run is worse than a rare overlap.
+      console.error(`[Cron] Redis run lock unavailable, falling back to in-process lock: ${formatError(err)}`)
     }
   }
   if (inProcessLock) return null
