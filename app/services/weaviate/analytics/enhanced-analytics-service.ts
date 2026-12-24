@@ -6,7 +6,6 @@ import type { WeaviateService } from "../weaviate-service"
 import {
   calculateUMassCoherence,
   calculateSemanticStability as calcSemanticStability,
-  calculateStandardDeviation,
 } from "@/app/services/appwrite/analytics-calculations"
 import { VectorUtils } from "@/utils/vector-utils"
 
@@ -37,9 +36,9 @@ export interface SemanticInsights {
 }
 
 export interface EnhancedMetrics {
-  semanticStability:      SemanticStabilityResult | number
-  contentCoherence:       ContentCoherenceResult  | number
-  diversityIndex:         number
+  semanticStability?:     SemanticStabilityResult | number
+  contentCoherence?:      ContentCoherenceResult  | number
+  diversityIndex?:        number
   statisticalValidation?: {
     accuracy:        number
     precision:       number
@@ -50,13 +49,14 @@ export interface EnhancedMetrics {
     lastValidated:   number
   }
   dataQuality?: {
-    completeness: number
-    accuracy:     number
-    consistency:  number
-    freshness:    number
-    validity:     number
-    anomalyCount: number
-    assessedAt:   number
+    completeness:       number
+    accuracy:           number
+    consistency:        number
+    freshness:          number
+    validity:           number
+    anomalyCount:       number
+    assessedAt:         number
+    embeddingCoverage?: number
   }
   performanceInsights?: {
     anomalyDetectionAccuracy:   number
@@ -112,8 +112,17 @@ export class EnhancedAnalyticsService extends AnalyticsService {
         timeRangeMs,
         preloadedVectorObjects,
       )
+      const clusterSource =
+        preloadedVectorObjects && preloadedVectorObjects.length > 0
+          ? preloadedVectorObjects.map(obj => ({
+              ...obj.properties,
+              content: (obj.properties.snippet as string | undefined) ?? "",
+              _additional: { vector: obj.vector },
+            }))
+          : contentAnomalies
+
       const [semanticClusters, contentEvolution] = await Promise.all([
-        this.analyzeSemanticClusters(contentAnomalies),
+        this.analyzeSemanticClusters(clusterSource),
         this.analyzeContentEvolution(contentAnomalies, timeRangeMs, snapshots),
       ])
 
@@ -148,6 +157,7 @@ export class EnhancedAnalyticsService extends AnalyticsService {
         semanticClusters,
         contentEvolution,
         snapshots,
+        vectorObjects: preloadedVectorObjects,
       })
 
       return {
@@ -168,6 +178,7 @@ export class EnhancedAnalyticsService extends AnalyticsService {
         ...fallback,
         semanticInsights: undefined,
         enhancedMetrics:  undefined,
+        isWeaviateSource: false,
         error:            "Semantic analysis unavailable",
         dataSourceType:   "appwrite",
       }
@@ -182,15 +193,17 @@ export class EnhancedAnalyticsService extends AnalyticsService {
     semanticClusters,
     contentEvolution,
     snapshots,
+    vectorObjects,
   }: {
     contentAnomalies: any[]
     semanticClusters: any[]
     contentEvolution: any
     snapshots:        any[]
+    vectorObjects?:   Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>
   }): EnhancedMetrics {
     try {
       // Semantic stability — use imported function (not private shadow)
-      let semanticStability: SemanticStabilityResult | number
+      let semanticStability: SemanticStabilityResult | number | undefined
       const periods = contentEvolution?.periods ?? []
 
       if (periods.length > 1) {
@@ -201,7 +214,6 @@ export class EnhancedAnalyticsService extends AnalyticsService {
           }))
           .filter((item: any) => item.content.length > 0)
 
-        // ✅ Uses imported calcSemanticStability — no shadowing
         semanticStability = series.length > 1
           ? calcSemanticStability(series)
           : this.semanticStabilityFallback(contentAnomalies, semanticClusters)
@@ -209,26 +221,35 @@ export class EnhancedAnalyticsService extends AnalyticsService {
         semanticStability = this.semanticStabilityFallback(contentAnomalies, semanticClusters)
       }
 
-      // Content coherence
-      // ✅ extractDocumentsFromClusters now uses 'content' field that clusters actually have
+      // Content coherence — only compute from real documents/clusters (no fake 80 fallback)
       const documents = this.extractDocumentsFromClusters(semanticClusters)
-      const contentCoherence: ContentCoherenceResult | number =
+      const contentCoherence: ContentCoherenceResult | number | undefined =
         documents.length > 0
           ? calculateUMassCoherence(documents, "umass")
           : this.contentCoherenceFallback(semanticClusters)
 
-      const diversityIndex         = this.calculateAdvancedDiversityIndex(semanticClusters, contentAnomalies)
-      const statisticalValidation  = this.calculateStatisticalValidation(contentAnomalies, semanticClusters, snapshots)
-      const dataQuality            = this.calculateEnhancedDataQuality(contentAnomalies, semanticClusters, snapshots)
-      const performanceInsights    = this.calculatePerformanceInsights(contentAnomalies, semanticClusters)
+      const diversityIndex      = semanticClusters.length > 1
+        ? this.calculateAdvancedDiversityIndex(semanticClusters, contentAnomalies)
+        : undefined
+      // No trained ML classifier is evaluated here — real nDCG/Precision/Recall/MRR
+      // live in Evaluation & Strategy Lab against human judgments.
+      const dataQuality         = this.calculateEnhancedDataQuality(
+        contentAnomalies,
+        semanticClusters,
+        snapshots,
+        vectorObjects,
+      )
+      const performanceInsights = this.calculatePerformanceInsights(contentAnomalies, semanticClusters)
 
-      return { semanticStability, contentCoherence, diversityIndex, statisticalValidation, dataQuality, performanceInsights }
+      return { semanticStability, contentCoherence, diversityIndex, dataQuality, performanceInsights }
     } catch (err) {
       console.error("[EnhancedAnalytics] Enterprise metrics failed:", err)
       return {
         semanticStability: this.semanticStabilityFallback(contentAnomalies, semanticClusters),
         contentCoherence:  this.contentCoherenceFallback(semanticClusters),
-        diversityIndex:    this.calculateSemanticDiversity(semanticClusters),
+        diversityIndex:    semanticClusters.length > 1
+          ? this.calculateSemanticDiversity(semanticClusters)
+          : undefined,
       }
     }
   }
@@ -371,79 +392,60 @@ export class EnhancedAnalyticsService extends AnalyticsService {
     )
   }
 
-  // ── Statistical validation ─────────────────────────────────────────────────
-
-  // ✅ Sync — was async with no await
-  private calculateStatisticalValidation(
-    contentAnomalies: any[],
-    semanticClusters: any[],
-    snapshots:        any[]
-  ) {
-    const totalItems       = contentAnomalies.length +
-      semanticClusters.reduce((s, c) => s + (c.size ?? 0), 0)
-    const goodDetections   = contentAnomalies.filter(a => a.anomalyScore > 1).length
-    const accuracy         = totalItems > 0 ? (goodDetections / totalItems) * 100 : 85
-
-    const avgCoherence     = semanticClusters.length > 0
-      ? semanticClusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / semanticClusters.length
-      : 0.8
-
-    const precision = Math.min(avgCoherence * 1.1, 1.0)
-    const recall    = Math.min(avgCoherence * 0.95, 1.0)
-    const f1Score   = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0
-
-    const variances = snapshots
-      .map((s: any) => calculateStandardDeviation((s.results ?? []).map((r: any) => r.position ?? 0)))
-      .filter(v => v > 0)
-
-    const avgVariance = variances.length > 0
-      ? variances.reduce((s, v) => s + v, 0) / variances.length
-      : 5
-    const mape = Math.min(avgVariance * 2, 50)
-
-    return {
-      accuracy:        parseFloat(accuracy.toFixed(2)),
-      precision:       parseFloat(precision.toFixed(3)),
-      recall:          parseFloat(recall.toFixed(3)),
-      f1Score:         parseFloat(f1Score.toFixed(3)),
-      mape:            parseFloat(mape.toFixed(2)),
-      confidenceLevel: 95,
-      lastValidated:   Date.now(),
-    }
-  }
+  // ── Data hygiene & performance insights ───────────────────────────────────
 
   private calculateEnhancedDataQuality(
     contentAnomalies: any[],
     semanticClusters: any[],
-    snapshots:        any[]
+    snapshots:        any[],
+    vectorObjects?:   Array<{ id: string; properties: Record<string, unknown>; vector?: number[] }>,
   ) {
-    const now        = Date.now()
-    const expected   = semanticClusters.reduce((s, c) => s + (c.size ?? 0), 0)
-    const actual     = contentAnomalies.length + expected
-    const completeness = expected > 0 ? Math.min((actual / expected) * 100, 100) : 90
+    const now = Date.now()
+    const allResults = snapshots.flatMap(s => Array.isArray(s?.results) ? s.results : [])
+    const totalResults = allResults.length
 
+    // Real URL completeness across loaded snapshot results
+    const withUrl = allResults.filter((r: any) => typeof r?.url === "string" && r.url.trim().length > 0).length
+    const completeness = totalResults > 0 ? (withUrl / totalResults) * 100 : 0
+
+    // Real title + snippet coverage across loaded snapshot results
+    const withContent = allResults.filter(
+      (r: any) =>
+        typeof r?.title === "string" && r.title.trim().length > 0 &&
+        typeof r?.snippet === "string" && r.snippet.trim().length > 0,
+    ).length
+    const validity = totalResults > 0 ? (withContent / totalResults) * 100 : 0
+
+    // Real vector coverage across objects returned from Weaviate
+    const totalObjects = vectorObjects?.length ?? 0
+    const withVectors = vectorObjects
+      ? vectorObjects.filter(obj => Array.isArray(obj.vector) && obj.vector.length > 0).length
+      : 0
+    const embeddingCoverage = totalObjects > 0 ? (withVectors / totalObjects) * 100 : 0
+
+    // Real cluster coherence metrics (0 when no clusters exist — no fake 85 fallback)
     const avgCoherence = semanticClusters.length > 0
       ? semanticClusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / semanticClusters.length
-      : 0.85
-
+      : 0
     const highQuality = semanticClusters.filter(c => (c.coherence ?? 0) > 0.7).length
-    const consistency = semanticClusters.length > 0 ? (highQuality / semanticClusters.length) * 100 : 85
+    const consistency = semanticClusters.length > 0 ? (highQuality / semanticClusters.length) * 100 : 0
 
-    const ages    = snapshots.map(s => now - new Date(s.timestamp).getTime())
-    const avgAge  = ages.length > 0 ? ages.reduce((s, a) => s + a, 0) / ages.length : 0
-    const freshness = Math.max(0, 100 - (avgAge / (24 * 60 * 60 * 1000)) * 5)
-
-    const validAnomalies = contentAnomalies.filter(a => a.anomalyScore > 0.5).length
-    const validity = contentAnomalies.length > 0 ? (validAnomalies / contentAnomalies.length) * 100 : 95
+    // Real 24h snapshot freshness
+    const recentSnapshots = snapshots.filter(s => {
+      const ts = new Date(s.timestamp).getTime()
+      return Number.isFinite(ts) && now - ts < 24 * 60 * 60 * 1000
+    }).length
+    const freshness = snapshots.length > 0 ? (recentSnapshots / snapshots.length) * 100 : 0
 
     return {
-      completeness: parseFloat(completeness.toFixed(2)),
-      accuracy:     parseFloat((avgCoherence * 100).toFixed(2)),
-      consistency:  parseFloat(consistency.toFixed(2)),
-      freshness:    parseFloat(freshness.toFixed(2)),
-      validity:     parseFloat(validity.toFixed(2)),
-      anomalyCount: contentAnomalies.length,
-      assessedAt:   now,
+      completeness:      parseFloat(completeness.toFixed(1)),
+      accuracy:          parseFloat((avgCoherence * 100).toFixed(1)),
+      consistency:       parseFloat(consistency.toFixed(1)),
+      freshness:         parseFloat(freshness.toFixed(1)),
+      validity:          parseFloat(validity.toFixed(1)),
+      embeddingCoverage: parseFloat(embeddingCoverage.toFixed(1)),
+      anomalyCount:      contentAnomalies.length,
+      assessedAt:        now,
     }
   }
 
@@ -521,16 +523,15 @@ export class EnhancedAnalyticsService extends AnalyticsService {
 
   // ── Fallbacks ──────────────────────────────────────────────────────────────
 
-  private semanticStabilityFallback(anomalies: any[], clusters: any[]): number {
+  private semanticStabilityFallback(anomalies: any[], clusters: any[]): number | undefined {
+    if (!clusters.length) return undefined
     const anomalyRate  = Math.min(anomalies.length / 100, 1)
-    const avgCoherence = clusters.length > 0
-      ? clusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / clusters.length
-      : 0.8
+    const avgCoherence = clusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / clusters.length
     return Math.round((1 - anomalyRate) * avgCoherence * 100)
   }
 
-  private contentCoherenceFallback(clusters: any[]): number {
-    if (!clusters.length) return 80
+  private contentCoherenceFallback(clusters: any[]): number | undefined {
+    if (!clusters.length) return undefined
     return (clusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / clusters.length) * 100
   }
 

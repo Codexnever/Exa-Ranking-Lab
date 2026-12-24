@@ -373,12 +373,12 @@ export const useWeaviateStore = create<WeaviateStore>()(
             }
           };
 
-          // Process enhanced metrics with proper fallbacks
+          // Process enhanced metrics with proper fallbacks (preserve missing values as undefined, not fake 0)
           const processedMetrics: EnhancedMetrics = {
-            semanticStability: rawEnhancedMetrics.semanticStability || 0,
-            contentCoherence: rawEnhancedMetrics.contentCoherence || 0,
-            diversityIndex: rawEnhancedMetrics.diversityIndex || 0,
-            anomalyCount: rawEnhancedMetrics.anomalyCount || 0,
+            semanticStability: rawEnhancedMetrics.semanticStability ?? undefined,
+            contentCoherence: rawEnhancedMetrics.contentCoherence ?? undefined,
+            diversityIndex: rawEnhancedMetrics.diversityIndex ?? undefined,
+            anomalyCount: rawEnhancedMetrics.anomalyCount ?? 0,
             statisticalValidation: rawEnhancedMetrics.statisticalValidation || null,
             dataQuality: rawEnhancedMetrics.dataQuality || null
           };

@@ -47,10 +47,7 @@ export async function GET(request: NextRequest) {
     const rawRange   = searchParams.get("timeRange") ?? "30d"
     const timeRangeMs = VALID_TIME_RANGES[rawRange] ?? VALID_TIME_RANGES["30d"]
 
-    //  cursor and limit removed — EnhancedAnalyticsService.getSemanticAnalytics
-    //    doesn't accept either param. Remove dead variables rather than pass
-    //    unused values that imply pagination support that isn't implemented.
-
+    console.log(`[SemanticAnalytics] user=${user.$id}, timeRange=${rawRange}`)
 
     //  Singleton — no re-init on every request
     const analyticsService = await getEnhancedService()
@@ -65,6 +62,20 @@ export async function GET(request: NextRequest) {
 
     //  Strip filteredSnapshots — large raw array the client never needs
     const response = stripRawData(analyticsData as unknown as Record<string, unknown>)
+
+    // Surface semantic backend failures instead of returning fake 200 OK with empty cards.
+    if (analyticsData.error && analyticsData.dataSourceType !== "weaviate") {
+      return NextResponse.json(
+        {
+          success:   false,
+          error:     analyticsData.error,
+          data:      response,
+          timeRange: rawRange,
+          timestamp: new Date().toISOString(),
+        },
+        { status: 503 }
+      )
+    }
 
     return NextResponse.json({
       success:    true,

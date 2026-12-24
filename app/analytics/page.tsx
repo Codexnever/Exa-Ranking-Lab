@@ -60,6 +60,7 @@ import {
 import { useAuth } from "@/lib/middleware/authentication/auth-context";
 import { toast } from "sonner";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { summarizeContentAnomalies } from "@/components/analytics/content-anomaly-evidence";
 import { AnalyticsLoadCoordinator } from "./analytics-load-coordinator";
 
@@ -786,8 +787,8 @@ export default function Analytics() {
           isAIPowered &&
           effectiveEnhancedMetrics
         ) {
-          let stabilityValue = 0;
-          let coherenceValue = 0;
+          let stabilityValue: number | undefined;
+          let coherenceValue: number | undefined;
 
           if (
             typeof effectiveEnhancedMetrics.semanticStability ===
@@ -807,7 +808,7 @@ export default function Analytics() {
                   .semanticStability as {
                   stabilityScore?: number;
                 }
-              ).stabilityScore ?? 0;
+              ).stabilityScore;
           }
 
           if (
@@ -831,13 +832,14 @@ export default function Analytics() {
 
             coherenceValue =
               coherence.overallCoherence ??
-              coherence.score ??
-              0;
+              coherence.score;
           }
 
           return {
             avgSuccessRate:
-              stabilityValue.toFixed(1),
+              typeof stabilityValue === "number" && Number.isFinite(stabilityValue)
+                ? stabilityValue.toFixed(1)
+                : "N/A",
 
             avgResponseTime:
               formatResponseTime(
@@ -849,12 +851,15 @@ export default function Analytics() {
               ),
 
             contentCoherence:
-              coherenceValue.toFixed(1),
+              typeof coherenceValue === "number" && Number.isFinite(coherenceValue)
+                ? coherenceValue.toFixed(1)
+                : "N/A",
 
             diversityIndex:
-              effectiveEnhancedMetrics.diversityIndex?.toFixed(
-                1,
-              ) ?? "0",
+              typeof effectiveEnhancedMetrics.diversityIndex === "number" &&
+              Number.isFinite(effectiveEnhancedMetrics.diversityIndex)
+                ? effectiveEnhancedMetrics.diversityIndex.toFixed(1)
+                : "N/A",
 
             isSemanticEnhanced: true,
           };
@@ -2333,10 +2338,9 @@ const anomalySummary =
 
           <CardContent>
             <div className="text-2xl font-bold text-green-600">
-              {
-                performanceSummary.avgSuccessRate
-              }
-              %
+              {performanceSummary.avgSuccessRate === "N/A"
+                ? "N/A"
+                : `${performanceSummary.avgSuccessRate}%`}
             </div>
 
             <p className="text-xs text-muted-foreground">
@@ -2484,7 +2488,7 @@ const anomalySummary =
                           }
                         )
                           ?.stabilityScore ??
-                        0,
+                        undefined,
 
                   contentCoherence:
                     typeof analyticsData
@@ -2511,13 +2515,13 @@ const anomalySummary =
                           }
                         )
                           ?.overallCoherence ??
-                        0,
+                        undefined,
 
                   diversityIndex:
                     analyticsData
                       .enhancedMetrics
                       .diversityIndex ??
-                    0,
+                    undefined,
 
                   anomalyCount:
                     analyticsData
@@ -2802,10 +2806,9 @@ const anomalySummary =
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <div className="text-2xl font-bold text-green-600">
-                      {
-                        performanceSummary.avgSuccessRate
-                      }
-                      %
+                      {performanceSummary.avgSuccessRate === "N/A"
+                        ? "N/A"
+                        : `${performanceSummary.avgSuccessRate}%`}
                     </div>
 
                     <div className="text-sm text-gray-500">
@@ -2832,10 +2835,9 @@ const anomalySummary =
                       <>
                         <div>
                           <div className="text-2xl font-bold text-purple-600">
-                            {
-                              performanceSummary.contentCoherence
-                            }
-                            %
+                            {performanceSummary.contentCoherence === "N/A"
+                              ? "N/A"
+                              : `${performanceSummary.contentCoherence}%`}
                           </div>
 
                           <div className="text-sm text-gray-500">
@@ -3079,20 +3081,15 @@ const anomalySummary =
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div className="text-center p-3 bg-purple-50 rounded-lg">
                           <div className="text-2xl font-bold text-purple-600">
-                            {(
-                              typeof effectiveEnhancedMetrics.semanticStability ===
-                              "number"
-                                ? effectiveEnhancedMetrics.semanticStability
-                                : (
-                                    effectiveEnhancedMetrics.semanticStability as {
-                                      stabilityScore?: number;
-                                    }
-                                  )?.stabilityScore ??
-                                  0
-                            ).toFixed(
-                              1,
-                            )}
-                            %
+                            {(() => {
+                              const value =
+                                typeof effectiveEnhancedMetrics.semanticStability === "number"
+                                  ? effectiveEnhancedMetrics.semanticStability
+                                  : (effectiveEnhancedMetrics.semanticStability as { stabilityScore?: number } | undefined)?.stabilityScore;
+                              return typeof value === "number" && Number.isFinite(value)
+                                ? `${value.toFixed(1)}%`
+                                : "N/A";
+                            })()}
                           </div>
 
                           <div className="text-sm text-purple-700">
@@ -3102,27 +3099,16 @@ const anomalySummary =
 
                         <div className="text-center p-3 bg-blue-50 rounded-lg">
                           <div className="text-2xl font-bold text-blue-600">
-                            {(
-                              typeof effectiveEnhancedMetrics.contentCoherence ===
-                              "number"
-                                ? effectiveEnhancedMetrics.contentCoherence
-                                : (
-                                    effectiveEnhancedMetrics.contentCoherence as {
-                                      score?: number;
-                                      overallCoherence?: number;
-                                    }
-                                  )?.score ??
-                                  (
-                                    effectiveEnhancedMetrics.contentCoherence as {
-                                      score?: number;
-                                      overallCoherence?: number;
-                                    }
-                                  )?.overallCoherence ??
-                                  0
-                            ).toFixed(
-                              1,
-                            )}
-                            %
+                            {(() => {
+                              const value =
+                                typeof effectiveEnhancedMetrics.contentCoherence === "number"
+                                  ? effectiveEnhancedMetrics.contentCoherence
+                                  : (effectiveEnhancedMetrics.contentCoherence as { score?: number; overallCoherence?: number } | undefined)?.score ??
+                                    (effectiveEnhancedMetrics.contentCoherence as { score?: number; overallCoherence?: number } | undefined)?.overallCoherence;
+                              return typeof value === "number" && Number.isFinite(value)
+                                ? `${value.toFixed(1)}%`
+                                : "N/A";
+                            })()}
                           </div>
 
                           <div className="text-sm text-blue-700">
@@ -3132,10 +3118,10 @@ const anomalySummary =
 
                         <div className="text-center p-3 bg-green-50 rounded-lg">
                           <div className="text-2xl font-bold text-green-600">
-                            {(
-                              effectiveEnhancedMetrics.diversityIndex ??
-                              0
-                            ).toFixed(1)}
+                            {typeof effectiveEnhancedMetrics.diversityIndex === "number" &&
+                            Number.isFinite(effectiveEnhancedMetrics.diversityIndex)
+                              ? effectiveEnhancedMetrics.diversityIndex.toFixed(1)
+                              : "N/A"}
                           </div>
 
                           <div className="text-sm text-green-700">
@@ -3147,7 +3133,7 @@ const anomalySummary =
                           <div className="text-2xl font-bold text-orange-600">
                             {
                               effectiveEnhancedMetrics.anomalyCount ??
-                              0
+                              anomalySummary.observations.length
                             }
                           </div>
 
@@ -3164,11 +3150,11 @@ const anomalySummary =
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2">
                       <BarChart3 className="h-5 w-5 text-blue-600" />
-                      Statistical Validation Dashboard
+                      Vector Index & Data Hygiene
                     </CardTitle>
 
                     <CardDescription>
-                      Statistical analysis with confidence intervals
+                      Real Weaviate index coverage and snapshot data quality checks
                     </CardDescription>
                   </CardHeader>
 
@@ -3176,162 +3162,129 @@ const anomalySummary =
                     <div className="grid gap-6 lg:grid-cols-2">
                       <div className="space-y-4">
                         <h4 className="font-semibold">
-                          AI Model Performance
+                          Index & Cluster Summary
                         </h4>
 
                         <div className="grid grid-cols-2 gap-4">
-                          <div className="text-center p-3 bg-green-50 rounded-lg">
-                            <div className="text-2xl font-bold text-green-600">
-                              {effectiveEnhancedMetrics?.statisticalValidation?.accuracy?.toFixed(
-                                1,
-                              ) ??
-                                "N/A"}
-                              %
-                            </div>
-
-                            <div className="text-sm text-green-700">
-                              Model Accuracy
-                            </div>
-                          </div>
-
-                          <div className="text-center p-3 bg-blue-50 rounded-lg">
-                            <div className="text-2xl font-bold text-blue-600">
-                              {effectiveEnhancedMetrics?.statisticalValidation?.mape?.toFixed(
-                                2,
-                              ) ??
-                                "N/A"}
-                            </div>
-
-                            <div className="text-sm text-blue-700">
-                              Mean Error Rate
-                            </div>
-                          </div>
-
                           <div className="text-center p-3 bg-purple-50 rounded-lg">
                             <div className="text-2xl font-bold text-purple-600">
-                              {effectiveEnhancedMetrics?.statisticalValidation?.f1Score?.toFixed(
-                                2,
-                              ) ??
-                                "N/A"}
+                              {typeof effectiveSemanticInsights?.weaviateMetrics?.totalVectors === "number"
+                                ? effectiveSemanticInsights.weaviateMetrics.totalVectors.toLocaleString()
+                                : "N/A"}
                             </div>
 
                             <div className="text-sm text-purple-700">
-                              F1 Score
+                              Indexed Vectors
                             </div>
                           </div>
 
                           <div className="text-center p-3 bg-indigo-50 rounded-lg">
                             <div className="text-2xl font-bold text-indigo-600">
-                              95%
+                              {effectiveSemanticInsights?.weaviateMetrics?.clusterCount ?? 0}
                             </div>
 
                             <div className="text-sm text-indigo-700">
-                              Confidence Level
+                              Semantic Clusters
                             </div>
                           </div>
+
+                          <div className="text-center p-3 bg-orange-50 rounded-lg">
+                            <div className="text-2xl font-bold text-orange-600">
+                              {effectiveEnhancedMetrics?.anomalyCount ?? anomalySummary.observations.length}
+                            </div>
+
+                            <div className="text-sm text-orange-700">
+                              Vector Anomalies
+                            </div>
+                          </div>
+
+                          <div className="text-center p-3 bg-green-50 rounded-lg">
+                            <div className="text-2xl font-bold text-green-600">
+                              {(() => {
+                                const hitRate = (effectiveSemanticInsights?.weaviateMetrics as { cacheStats?: { hitRate?: number }; hitRate?: number } | undefined)?.cacheStats?.hitRate
+                                  ?? (effectiveSemanticInsights?.weaviateMetrics as { hitRate?: number } | undefined)?.hitRate;
+                                return typeof hitRate === "number" && Number.isFinite(hitRate)
+                                  ? `${(hitRate * 100).toFixed(0)}%`
+                                  : "N/A";
+                              })()}
+                            </div>
+
+                            <div className="text-sm text-green-700">
+                              Embedding Cache Hit Rate
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border bg-muted/30 p-3 text-xs text-gray-600 flex items-center justify-between gap-3 flex-wrap">
+                          <span>
+                            For ground-truth IR quality metrics (nDCG@10, Precision@10, Recall@10, MRR), use frozen human judgments in Evaluation.
+                          </span>
+                          <Button asChild variant="outline" size="sm">
+                            <Link href="/evaluation">Open Evaluation</Link>
+                          </Button>
                         </div>
                       </div>
 
                       <div className="space-y-4">
                         <h4 className="font-semibold">
-                          Data Quality Assessment
+                          Data Hygiene Assessment
                         </h4>
 
                         {effectiveEnhancedMetrics?.dataQuality ? (
                           <div className="space-y-3">
-                            {Object.entries(
-                              effectiveEnhancedMetrics.dataQuality,
+                            {(
+                              [
+                                { key: "embeddingCoverage", label: "Vector Coverage" },
+                                { key: "completeness", label: "URL Completeness" },
+                                { key: "validity", label: "Title & Snippet Coverage" },
+                                { key: "consistency", label: "Cluster Consistency" },
+                                { key: "freshness", label: "24h Snapshot Freshness" },
+                                { key: "anomalyCount", label: "Anomaly Count" },
+                              ] as const
                             )
-                              .filter(
-                                ([key]) =>
-                                  key !==
-                                  "assessedAt",
-                              )
-                              .map(
-                                ([
-                                  key,
-                                  value,
-                                ]) => {
-                                  const label =
-                                    key
-                                      .charAt(
-                                        0,
-                                      )
-                                      .toUpperCase() +
-                                    key.slice(
-                                      1,
-                                    );
+                              .filter(({ key }) => typeof effectiveEnhancedMetrics.dataQuality?.[key] === "number")
+                              .map(({ key, label }) => {
+                                const numValue = Number(effectiveEnhancedMetrics.dataQuality?.[key] ?? 0);
+                                const displayValue =
+                                  key === "anomalyCount"
+                                    ? numValue
+                                    : `${numValue.toFixed(1)}%`;
 
-                                  const numValue =
-                                    typeof value ===
-                                    "number"
-                                      ? value
-                                      : 0;
+                                return (
+                                  <div key={key} className="space-y-1">
+                                    <div className="flex justify-between text-sm">
+                                      <span>{label}</span>
 
-                                  const displayValue =
-                                    key ===
-                                    "anomalyCount"
-                                      ? value
-                                      : `${numValue.toFixed(
-                                          1,
-                                        )}%`;
-
-                                  return (
-                                    <div
-                                      key={key}
-                                      className="space-y-1"
-                                    >
-                                      <div className="flex justify-between text-sm">
-                                        <span>
-                                          {
-                                            label
-                                          }
-                                        </span>
-
-                                        <span
-                                          className={`font-medium ${
-                                            key ===
-                                            "anomalyCount"
-                                              ? numValue >
-                                                5
-                                                ? "text-red-600"
-                                                : "text-green-600"
-                                              : numValue >
-                                                  80
-                                                ? "text-green-600"
-                                                : numValue >
-                                                    60
-                                                  ? "text-yellow-600"
-                                                  : "text-red-600"
-                                          }`}
-                                        >
-                                          {
-                                            displayValue
-                                          }
-                                        </span>
-                                      </div>
-
-                                      {key !==
-                                        "anomalyCount" && (
-                                        <Progress
-                                          value={
-                                            numValue
-                                          }
-                                          className="h-2"
-                                        />
-                                      )}
+                                      <span
+                                        className={`font-medium ${
+                                          key === "anomalyCount"
+                                            ? numValue > 5
+                                              ? "text-red-600"
+                                              : "text-green-600"
+                                            : numValue > 80
+                                              ? "text-green-600"
+                                              : numValue > 60
+                                                ? "text-yellow-600"
+                                                : "text-red-600"
+                                        }`}
+                                      >
+                                        {displayValue}
+                                      </span>
                                     </div>
-                                  );
-                                },
-                              )}
+
+                                    {key !== "anomalyCount" && (
+                                      <Progress value={numValue} className="h-2" />
+                                    )}
+                                  </div>
+                                );
+                              })}
                           </div>
                         ) : (
                           <div className="text-center py-8 text-gray-500">
                             <AlertCircle className="h-8 w-8 mx-auto mb-2" />
 
                             <div className="text-sm">
-                              Data quality assessment
-                              not available
+                              Data hygiene checks not available yet
                             </div>
 
                             {userId && (
@@ -3341,17 +3294,10 @@ const anomalySummary =
                                 className="mt-2"
                                 onClick={async () => {
                                   try {
-                                    await assessDataQuality?.(
-                                      userId,
-                                    );
-
-                                    toast.success(
-                                      "Data quality assessment completed",
-                                    );
+                                    await assessDataQuality?.(userId);
+                                    toast.success("Data quality assessment completed");
                                   } catch {
-                                    toast.error(
-                                      "Failed to assess data quality",
-                                    );
+                                    toast.error("Failed to assess data quality");
                                   }
                                 }}
                               >

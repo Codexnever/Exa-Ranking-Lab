@@ -436,9 +436,9 @@ export interface WeaviateMetrics {
 }
 
 export interface EnhancedMetrics {
-  semanticStability: SemanticStabilityResult | number
-  contentCoherence: ContentCoherenceResult | number
-  diversityIndex: number
+  semanticStability?: SemanticStabilityResult | number
+  contentCoherence?: ContentCoherenceResult | number
+  diversityIndex?: number
   anomalyCount?: number
   clusterQuality?: number
   vectorSpaceUtilization?: number

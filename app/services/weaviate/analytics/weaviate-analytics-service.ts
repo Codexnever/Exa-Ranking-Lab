@@ -235,7 +235,7 @@ export class WeaviateAnalyticsService extends AnalyticsService {
         calculatedAt: new Date().toISOString(),
         rankingStability: numericSemanticStability,
         volatilityIndex: this.calculateVolatilityFromClusters(rawClusters),
-        domainDiversity: enhancedMetrics.diversityIndex,
+        domainDiversity: enhancedMetrics.diversityIndex ?? 0,
         newContentDiscovery: rawEvolution?.discoveryRate ?? 0,
         isAnomaly: rawAnomalies.length > 0,
       }

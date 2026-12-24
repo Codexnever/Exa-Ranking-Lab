@@ -614,9 +614,9 @@ export function PredictiveRankingsWidget({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Brain className="h-5 w-5 text-purple-600" />
-            Statistical Predictions
+            Linear Trend Projection
             <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-              <Sparkles className="h-3 w-3 mr-1" /> Vector-Powered
+              <Sparkles className="h-3 w-3 mr-1" /> OLS + t-interval
             </Badge>
           </CardTitle>
         </CardHeader>
@@ -638,9 +638,9 @@ export function PredictiveRankingsWidget({
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2">
             <Brain className="h-5 w-5 text-purple-600" />
-            Statistical Predictions
+            Linear Trend Projection
             <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-              <Zap className="h-3 w-3 mr-1" /> {enhancedPredictiveInsights.length} predictions
+              <Zap className="h-3 w-3 mr-1" /> {enhancedPredictiveInsights.length} OLS trends
             </Badge>
           </CardTitle>
 
@@ -669,6 +669,9 @@ export function PredictiveRankingsWidget({
             </Select>
           </div>
         </div>
+        <p className="text-xs text-muted-foreground">
+          Simple linear regression (OLS) with Student&apos;s t prediction interval over recent ranks (n ≥ 3) — not a trained ML model.
+        </p>
       </CardHeader>
 
       <CardContent className="space-y-4">
