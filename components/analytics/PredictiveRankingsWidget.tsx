@@ -182,38 +182,43 @@ export function PredictiveRankingsWidget({
       typeof rawStability === "number" ? rawStability
       : rawStability?.stabilityScore ?? 0;
 
-    const statisticalValidation = enhancedMetrics?.statisticalValidation;
-
     const insights = queries.slice(0, 12).map((query) => {
       const querySnapshots = snapshots.filter(s => s.queryId === query.id);
       if (querySnapshots.length === 0) return null;
 
       const positionData = querySnapshots
-        .flatMap(s => (s.results || [])
-          .filter(r => r.position > 0 && r.position <= 100)
-          .map(r => ({
-            position: r.position,
-            timestamp: new Date(s.timestamp)
-          }))
+        .map(s => {
+          const validPositions = (s.results || [])
+            .map(r => r.position)
+            .filter(
+              (pos): pos is number =>
+                typeof pos === "number" && Number.isFinite(pos) && pos > 0 && pos <= 100,
+            );
+          if (!validPositions.length) return null;
+          const meanPosition =
+            validPositions.reduce((sum, pos) => sum + pos, 0) / validPositions.length;
+          return {
+            position: meanPosition,
+            timestamp: new Date(s.timestamp),
+          };
+        })
+        .filter(
+          (item): item is { position: number; timestamp: Date } =>
+            item !== null && !Number.isNaN(item.timestamp.getTime()),
         )
         .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 
+      // Require at least 3 distinct snapshots (1 mean-rank point per snapshot).
       if (positionData.length < 3) return null;
 
       const positions = positionData.map(p => p.position);
-      const currentPosition = Math.round(
-        positions.slice(-Math.min(3, positions.length))
-          .reduce((sum, p) => sum + p, 0) / Math.min(3, positions.length)
-      );
+      const currentPosition = Math.round(positions[positions.length - 1] * 10) / 10;
 
       const statisticalPrediction = calculateStatisticalPrediction({
         positions,
         timeframe: selectedTimeframe,
-        contentCoherence,
-        semanticStability,
       });
 
-      const trendSlope = calculateLinearRegression(positions).slope;
       const volatility = calculateStandardDeviation(positions);
       const momentum = calculateMomentum(positions.slice(-5));
 
@@ -223,22 +228,16 @@ export function PredictiveRankingsWidget({
       );
 
       const dataQualityMetrics = {
-        completeness: Math.min(100, (querySnapshots.length / 30) * 100),
+        completeness: Math.min(100, (positionData.length / 30) * 100),
         reliability: Math.max(0, 100 - volatility * 2),
-        sampleSize: positions.length
+        sampleSize: positionData.length
       };
 
-      // ✅ Confidence is now computed ONCE as a real 0-100 score and used
-      //    consistently for both the badge label (high/medium/low) AND
-      //    the displayed percentage — previously the displayed percentage
-      //    came from a separate, broken 95/75 hardcoded switch that had
-      //    no relationship to this score.
       const confidenceScore = calculateEnhancedConfidence({
         isStatisticallySignificant: statisticalPrediction.isStatisticallySignificant,
         pValue: statisticalPrediction.pValue,
-        sampleSize: positions.length,
+        sampleSize: positionData.length,
         dataQuality: dataQualityMetrics,
-        modelAccuracy: statisticalValidation?.accuracy ?? 75
       });
 
       const confidence: EnhancedPredictiveInsight["confidence"] =
@@ -275,7 +274,7 @@ export function PredictiveRankingsWidget({
         anomalyRisk,
         volatility,
         momentum,
-        semanticBoost: (semanticStability / 100) * 15 + (contentCoherence / 100) * 10,
+        semanticBoost: 0,
         dataQuality: dataQualityMetrics
       };
     }).filter(Boolean) as EnhancedPredictiveInsight[];
@@ -305,13 +304,9 @@ export function PredictiveRankingsWidget({
   function calculateStatisticalPrediction({
     positions,
     timeframe,
-    contentCoherence,
-    semanticStability,
   }: {
     positions: number[];
     timeframe: string;
-    contentCoherence: number;
-    semanticStability: number;
   }): StatisticalPrediction {
 
     const regression = calculateLinearRegression(positions);
@@ -319,33 +314,19 @@ export function PredictiveRankingsWidget({
     const n  = positions.length;
     const df = Math.max(1, n - 2); // degrees of freedom for simple linear regression
 
-    const basePrediction = positions[positions.length - 1] + (regression.slope * timeMultiplier);
-    const semanticAdjustment = (semanticStability / 100) * 0.5 + (contentCoherence / 100) * 0.3;
+    // Pure OLS forecast on the fitted regression line (no arbitrary semantic offset).
+    const newX = (n - 1) + timeMultiplier;
+    const basePrediction = regression.intercept + regression.slope * newX;
+    const prediction = Math.max(1, Math.min(100, Math.round(basePrediction * 10) / 10));
 
-    const prediction = Math.max(1, Math.min(100, Math.round(
-      basePrediction + semanticAdjustment
-    )));
-
-    // ✅ Residual standard error of the regression — used for BOTH the
-    //    t-statistic and (correctly, see below) the prediction interval.
     const residualSE = calculateResidualStandardError(positions, regression);
-
-    // ✅ FIX: real two-tailed p-value via t-distribution, not a 3-bucket
-    //    lookup. The t-statistic tests whether the slope is significantly
-    //    different from zero (i.e. is there a real trend, not noise).
     const slopeSE = calculateSlopeStandardError(positions, residualSE);
     const tStatistic = slopeSE > 0 ? regression.slope / slopeSE : 0;
     const pValue = tDistributionPValue(tStatistic, df);
 
-    // ✅ FIX: real PREDICTION interval, not a confidence-interval-for-the-
-    //    mean formula misapplied to a future point. Accounts for residual
-    //    variance, with the t-critical value matched to actual df instead
-    //    of a fixed z=1.96 (which understates uncertainty badly at small n
-    //    — e.g. at df=1, the correct multiplier is 12.7, not 1.96).
     const tCrit = tCriticalValue(df, 0.95);
     const meanX = (n - 1) / 2;
     const sumSqDevX = positions.reduce((s, _, i) => s + Math.pow(i - meanX, 2), 0) || 1;
-    const newX = n; // the next time-step being predicted
     const leverageFactor = Math.sqrt(1 + 1 / n + Math.pow(newX - meanX, 2) / sumSqDevX);
     const marginOfError = tCrit * residualSE * leverageFactor;
 
@@ -354,9 +335,6 @@ export function PredictiveRankingsWidget({
       upper: Math.min(100, prediction + marginOfError)
     };
 
-    // ✅ FIX: was `pValue < 0.05` which could never be true since the old
-    //    pValue's best case equaled exactly 0.05. Now compares against a
-    //    real continuous p-value, so this correctly fires when warranted.
     const isStatisticallySignificant = pValue < 0.05 && n >= 5;
 
     return {
@@ -366,7 +344,7 @@ export function PredictiveRankingsWidget({
       standardError: residualSE,
       isStatisticallySignificant,
       degreesOfFreedom: df,
-      methodology: `Linear Regression + Semantic Analysis (n=${n}, df=${df})`
+      methodology: `OLS Linear Regression on Snapshot Mean Rank (n=${n} snapshots, df=${df})`
     };
   }
 
@@ -461,28 +439,26 @@ export function PredictiveRankingsWidget({
     pValue,
     sampleSize,
     dataQuality,
-    modelAccuracy
   }: {
     isStatisticallySignificant: boolean;
     pValue: number;
     sampleSize: number;
     dataQuality: { completeness: number; reliability: number };
-    modelAccuracy: number;
   }): number {
     let score = 0;
 
-    // Statistical significance contributes proportionally to how strong
-    // the p-value is, not just a binary pass/fail
+    // Statistical significance (max 40)
     if (isStatisticallySignificant) score += 40;
-    else score += Math.max(0, 20 * (1 - pValue)); // partial credit for borderline p-values
+    else score += Math.max(0, 20 * (1 - pValue));
 
+    // Snapshot sample size (max 30)
     if (sampleSize >= 10) score += 20;
-    else score += (sampleSize / 10) * 20; // scaled credit below the n=10 threshold
-
+    else score += (sampleSize / 10) * 20;
     if (sampleSize >= 20) score += 10;
-    if (dataQuality.completeness > 80) score += 15;
-    if (dataQuality.reliability > 75) score += 15;
-    if (modelAccuracy > 80) score += 10;
+
+    // Snapshot completeness & rank stability (max 30)
+    score += (Math.min(100, dataQuality.completeness) / 100) * 15;
+    score += (Math.min(100, dataQuality.reliability) / 100) * 15;
 
     return Math.min(100, Math.round(score));
   }
@@ -599,9 +575,9 @@ export function PredictiveRankingsWidget({
   };
 
   const getPositionChangeText = (current: number, predicted: number) => {
-    const change = current - predicted;
-    if (change > 0) return `↑${change} positions`;
-    if (change < 0) return `↓${Math.abs(change)} positions`;
+    const change = Math.round((current - predicted) * 10) / 10;
+    if (change > 0) return `↑${change.toFixed(1)} positions`;
+    if (change < 0) return `↓${Math.abs(change).toFixed(1)} positions`;
     return 'No change expected';
   };
 
@@ -623,9 +599,9 @@ export function PredictiveRankingsWidget({
         <CardContent>
           <div className="text-center py-12">
             <BarChart3 className="h-16 w-16 mx-auto mb-4 text-gray-400" />
-            <h3 className="text-xl font-semibold">Insufficient Statistical Data</h3>
-            <p className="text-gray-600 mb-4">Need minimum 3 data points per query for statistical predictions</p>
-            <p className="text-sm text-gray-500">More snapshots improve prediction confidence</p>
+            <h3 className="text-xl font-semibold">Insufficient Snapshot History</h3>
+            <p className="text-gray-600 mb-4">Need at least 3 snapshots per query for linear trend projection</p>
+            <p className="text-sm text-gray-500">Each snapshot contributes 1 mean-rank data point over time</p>
           </div>
         </CardContent>
       </Card>
@@ -670,7 +646,7 @@ export function PredictiveRankingsWidget({
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          Simple linear regression (OLS) with Student&apos;s t prediction interval over recent ranks (n ≥ 3) — not a trained ML model.
+          Simple linear regression (OLS) on mean rank per snapshot (n = snapshots, min 3) with Student&apos;s t prediction interval — not a trained ML model.
         </p>
       </CardHeader>
 
@@ -682,13 +658,13 @@ export function PredictiveRankingsWidget({
                 <h4 className="font-semibold mb-1 truncate">{insight.queryName}</h4>
                 <div className="flex items-center gap-4 text-sm text-gray-600 flex-wrap">
                   <div className="flex items-center gap-1">
-                    <span>Current:</span>
-                    <Badge variant="outline" className="text-xs">#{insight.currentPosition}</Badge>
+                    <span>Current avg rank:</span>
+                    <Badge variant="outline" className="text-xs">#{insight.currentPosition.toFixed(1)}</Badge>
                   </div>
                   <ArrowRight className="h-3 w-3 text-gray-400" />
                   <div className="flex items-center gap-1">
-                    <span>Predicted:</span>
-                    <Badge variant="outline" className="text-xs">#{insight.statisticalPrediction.prediction}</Badge>
+                    <span>Projected avg rank:</span>
+                    <Badge variant="outline" className="text-xs">#{insight.statisticalPrediction.prediction.toFixed(1)}</Badge>
                     <Badge variant={insight.statisticalPrediction.isStatisticallySignificant ? "default" : "secondary"} className="text-xs">
                       {insight.statisticalPrediction.isStatisticallySignificant ? "Significant" : "Low Sig."}
                     </Badge>
@@ -721,12 +697,7 @@ export function PredictiveRankingsWidget({
                   <span className="text-gray-600">Statistical Confidence</span>
                   {insight.statisticalPrediction.isStatisticallySignificant && (
                     <Badge variant="default" className="text-xs bg-green-50 text-green-600">
-                      95% Confidence
-                    </Badge>
-                  )}
-                  {insight.semanticBoost > 10 && (
-                    <Badge variant="secondary" className="text-xs bg-purple-50 text-purple-600">
-                      +{Math.round(insight.semanticBoost)}% AI boost
+                      95% Prediction Interval
                     </Badge>
                   )}
                 </div>
