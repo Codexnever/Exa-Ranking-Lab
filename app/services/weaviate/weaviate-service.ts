@@ -828,23 +828,24 @@ export class WeaviateService {
   }
 
   private async _doInitialize(): Promise<void> {
-    const url = process.env.WEAVIATE_URL ?? ""
-    const key = process.env.WEAVIATE_API_KEY ?? ""
+    const rawUrl = (process.env.WEAVIATE_URL ?? "").trim()
+    const key = (process.env.WEAVIATE_API_KEY ?? "").trim()
 
-    if (!url) throw new Error("[WeaviateService] WEAVIATE_URL not set")
+    if (!rawUrl) throw new Error("[WeaviateService] WEAVIATE_URL not set")
     if (!key) throw new Error("[WeaviateService] WEAVIATE_API_KEY not set")
+
+    // Normalize host for weaviate-ts-client (expects bare hostname, no scheme or trailing slash/v1)
+    const host = rawUrl
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/+$/, "")
+      .replace(/\/v1$/i, "")
 
     // Fail fast if Gemini key missing
     getGeminiApiKey()
 
-
-
-    // Do NOT print the API key.
-
-
     this._client = weaviate.client({
       scheme: "https",
-      host: url,
+      host,
       apiKey: new ApiKey(key),
       headers: {
         "X-Request-Timeout": this.CONNECTION_TIMEOUT.toString(),
