@@ -1,10 +1,15 @@
 // api/analytics/route.ts
+import { createHash } from "crypto"
 import {
   type NextRequest,
   NextResponse,
 } from "next/server"
 
 import { AnalyticsService } from "@/app/logic/analytics-service"
+import {
+  getCachedAnalyticsSnapshots,
+  setCachedAnalyticsSnapshots,
+} from "@/lib/cache/runtime-caches"
 import {
   getCurrentUser,
 } from "@/lib/middleware/authentication/auth"
@@ -29,12 +34,23 @@ const VALID_TIME_RANGES =
 function stripRawData(
   analytics: Record<string, unknown>,
 ) {
-  const {
-    filteredSnapshots: _,
-    ...rest
-  } = analytics
-
+  const rest = { ...analytics }
+  delete rest.filteredSnapshots
   return rest
+}
+
+function getCacheScope(
+  range: "7d" | "30d" | "90d" | "1y",
+  queries: QueryConfig[],
+): string {
+  if (queries.length === 0) {
+    return `analytics:${range}:all`
+  }
+  const digest = createHash("sha256")
+    .update(JSON.stringify(queries))
+    .digest("hex")
+    .slice(0, 16)
+  return `analytics:${range}:${digest}`
 }
 
 function normalizeTimeRange(
@@ -67,10 +83,11 @@ function normalizeTimeRange(
 }
 
 async function buildAnalyticsResponse(
-  request: NextRequest,
   queries: QueryConfig[] = [],
   timeRangeValue?: unknown,
+  forceRefresh = false,
 ) {
+  const startedAt = performance.now()
   const user =
     await getCurrentUser()
 
@@ -88,28 +105,56 @@ async function buildAnalyticsResponse(
     timeRangeValue,
   )
 
+  const cacheScope = getCacheScope(range, queries)
+  const cacheControl =
+    queries.length > 0
+      ? "private, no-store"
+      : "private, max-age=60, stale-while-revalidate=30"
+
+  if (!forceRefresh) {
+    const cached = getCachedAnalyticsSnapshots<Record<string, unknown>>(
+      user.$id,
+      cacheScope,
+    )
+    if (cached) {
+      const totalMs = performance.now() - startedAt
+      return NextResponse.json(
+        cached,
+        {
+          headers: {
+            "Cache-Control": cacheControl,
+            "X-Analytics-Time-Range": range,
+            "Server-Timing": `cache;dur=${totalMs.toFixed(1)};desc="hit", total;dur=${totalMs.toFixed(1)}`,
+          },
+        },
+      )
+    }
+  }
+
+  const computeStartedAt = performance.now()
   const analytics =
     await analyticsService.getAnalytics(
       user.$id,
       timeRangeMs,
       queries,
     )
+  const computeMs = performance.now() - computeStartedAt
 
   const response =
     stripRawData(
       analytics as unknown as Record<string, unknown>,
     )
 
+  setCachedAnalyticsSnapshots(user.$id, cacheScope, response)
+  const totalMs = performance.now() - startedAt
+
   return NextResponse.json(
     response,
     {
       headers: {
-        "Cache-Control":
-          queries.length > 0
-            ? "private, no-store"
-            : "private, max-age=60, stale-while-revalidate=30",
-        "X-Analytics-Time-Range":
-          range,
+        "Cache-Control": cacheControl,
+        "X-Analytics-Time-Range": range,
+        "Server-Timing": `compute;dur=${computeMs.toFixed(1)}, total;dur=${totalMs.toFixed(1)}`,
       },
     },
   )
@@ -127,11 +172,13 @@ export async function GET(
       searchParams.get(
         "timeRange",
       ) ?? "30d"
+    const forceRefresh =
+      searchParams.get("refresh") === "true"
 
     return await buildAnalyticsResponse(
-      request,
       [],
       timeRange,
+      forceRefresh,
     )
   } catch (err) {
     console.error(
@@ -163,11 +210,13 @@ export async function POST(
 
     const timeRange =
       body?.timeRange ?? "30d"
+    const forceRefresh =
+      body?.refresh === true
 
     return await buildAnalyticsResponse(
-      request,
       queries,
       timeRange,
+      forceRefresh,
     )
   } catch (err) {
     console.error(

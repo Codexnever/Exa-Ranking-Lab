@@ -2,11 +2,14 @@
 import { NextRequest, NextResponse } from "next/server"
 import { WeaviateAnalyticsService } from "@/app/services/weaviate/analytics/weaviate-analytics-service"
 import { getCurrentUser } from "@/lib/middleware/authentication/auth"
+import { RateLimiter } from "@/lib/middleware/ratelimiting/rate-limiter"
+import {
+  getCachedWeaviateAnalytics,
+  setCachedWeaviateAnalytics,
+} from "@/lib/cache/runtime-caches"
 import type { QueryConfig } from "@/types/type"
 
-// ─── Weaviate singletons ──────────────────────────────────────────────────────
-// Lazy-loaded once per process — avoids recreating per request and ensures
-// the embedding cache and connection state are shared across all requests.
+// ─── Weaviate singleton ───────────────────────────────────────────────────────
 
 let _analyticsService: WeaviateAnalyticsService | null = null
 
@@ -19,60 +22,46 @@ async function getAnalyticsService(): Promise<WeaviateAnalyticsService> {
   return _analyticsService
 }
 
-// ─── Rate limiting ────────────────────────────────────────────────────────────
-//   In-process Map — does not persist across serverless instances.
-//    For production cross-instance rate limiting use Redis/Upstash.
+// ─── Constants ────────────────────────────────────────────────────────────────
 
 const MAX_REQUESTS   = 100
 const WINDOW_MS      = 60 * 60 * 1000   // 1 hour
 const MAX_TIME_RANGE = 365 * 24 * 60 * 60 * 1000
 const MIN_TIME_RANGE = 60 * 60 * 1000   // 1 hour minimum
-
-interface RateLimitEntry { count: number; resetTime: number }
-const rateLimitMap = new Map<string, RateLimitEntry>()
-
-function checkRateLimit(key: string): boolean {
-  const now  = Date.now()
-  if (rateLimitMap.size >= 1_000) {
-    for (const [entryKey, entry] of rateLimitMap.entries()) {
-      if (now > entry.resetTime) rateLimitMap.delete(entryKey)
-    }
-  }
-  const slot = rateLimitMap.get(key)
-
-  //  Prune expired entry inline — prevents unbounded memory growth
-  if (!slot || now > slot.resetTime) {
-    rateLimitMap.set(key, { count: 1, resetTime: now + WINDOW_MS })
-    return true
-  }
-  if (slot.count >= MAX_REQUESTS) return false
-  slot.count++
-  return true
-}
-
-// ─── CORS origin ──────────────────────────────────────────────────────────────
-//  Restrict to your actual origin — not wildcard
 const ALLOWED_ORIGIN = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
+
+/**
+ * Strip raw vector-bearing filteredSnapshots from the JSON response so we never
+ * ship megabytes of 768-dim float arrays to the browser.
+ */
+function stripRawSnapshots(data: Record<string, unknown>): Record<string, unknown> {
+  const rest = { ...data }
+  delete rest.filteredSnapshots
+  return rest
+}
 
 // ─── POST /api/weaviate ───────────────────────────────────────────────────────
 
 export async function POST(request: NextRequest) {
-  const startTime = Date.now()   // ✅ Capture before any async work
+  const startTime = performance.now()
 
   try {
-    //  Auth check — userId must come from the session, not the request body
     const user = await getCurrentUser()
     if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
 
-    // Rate limit by authenticated userId (more meaningful than IP)
-    if (!checkRateLimit(user.$id)) {
+    const limitResult = await RateLimiter.checkLimit(
+      user.$id,
+      "/api/weaviate",
+      { maxRequests: MAX_REQUESTS, windowMs: WINDOW_MS },
+      request,
+    )
+    if (!limitResult.allowed) {
       return NextResponse.json(
         { success: false, error: "Rate limit exceeded. Try again later." },
-        { status: 429 }
+        { status: 429 },
       )
     }
 
-    //  Proper JSON parse error handling
     let body: unknown
     try {
       body = await request.json()
@@ -85,9 +74,9 @@ export async function POST(request: NextRequest) {
     }
 
     const b = body as Record<string, unknown>
+    const forceRefresh = b.refresh === true
 
-    //  timeRangeMs validated — type check, min, and max
-    let timeRangeMs = MAX_TIME_RANGE   // default: 1 year
+    let timeRangeMs = MAX_TIME_RANGE
     if (b.timeRangeMs !== undefined) {
       if (typeof b.timeRangeMs !== "number" || !isFinite(b.timeRangeMs)) {
         return NextResponse.json({ success: false, error: "'timeRangeMs' must be a number" }, { status: 400 })
@@ -95,61 +84,87 @@ export async function POST(request: NextRequest) {
       if (b.timeRangeMs < MIN_TIME_RANGE || b.timeRangeMs > MAX_TIME_RANGE) {
         return NextResponse.json(
           { success: false, error: `'timeRangeMs' must be between ${MIN_TIME_RANGE} and ${MAX_TIME_RANGE}` },
-          { status: 400 }
+          { status: 400 },
         )
       }
       timeRangeMs = b.timeRangeMs
     }
 
-    //  queries validated as array — not cast blindly
-    const queries: QueryConfig[] = Array.isArray(b.queries) ? b.queries as QueryConfig[] : []
+    const queries: QueryConfig[] = Array.isArray(b.queries) ? (b.queries as QueryConfig[]) : []
+    const cacheScope = `${timeRangeMs}:${queries.length}`
 
+    if (!forceRefresh) {
+      const cached = getCachedWeaviateAnalytics<Record<string, unknown>>(user.$id, cacheScope)
+      if (cached) {
+        const totalMs = performance.now() - startTime
+        return NextResponse.json(
+          {
+            success: true,
+            data: cached,
+            timestamp: new Date().toISOString(),
+            processingTimeMs: Math.round(totalMs),
+          },
+          {
+            headers: {
+              "Server-Timing": `cache;dur=${totalMs.toFixed(1)};desc="hit", total;dur=${totalMs.toFixed(1)}`,
+            },
+          },
+        )
+      }
+    }
 
-    //  Singleton — no new instance per request
+    const weaviateStartedAt = performance.now()
     const analyticsService = await getAnalyticsService()
-
-    //  userId always from auth session — never from request body
     const analytics = await analyticsService.getAnalytics(user.$id, timeRangeMs, queries)
+    const weaviateMs = performance.now() - weaviateStartedAt
 
-    return NextResponse.json({
-      success:          true,
-      data:             analytics,
-      timestamp:        new Date().toISOString(),
-      processingTimeMs: Date.now() - startTime,   //  correct calculation
-    })
+    const trimmed = stripRawSnapshots(analytics as unknown as Record<string, unknown>)
+    setCachedWeaviateAnalytics(user.$id, cacheScope, trimmed)
+    const totalMs = performance.now() - startTime
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: trimmed,
+        timestamp: new Date().toISOString(),
+        processingTimeMs: Math.round(totalMs),
+      },
+      {
+        headers: {
+          "Server-Timing": `weaviate;dur=${weaviateMs.toFixed(1)}, total;dur=${totalMs.toFixed(1)}`,
+        },
+      },
+    )
   } catch (err) {
     console.error("[Weaviate] POST failed:", err)
-    // No stack trace or internal message exposed to client
     return NextResponse.json(
       { success: false, error: "Failed to retrieve analytics" },
-      { status: 500 }
+      { status: 500 },
     )
   }
 }
 
 // ─── GET /api/weaviate (health check) ────────────────────────────────────────
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    //  Auth required even for health check
     const user = await getCurrentUser()
     if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 })
 
-    //  Uses singleton — isWeaviateConnected() reflects actual connection state
     const analyticsService = await getAnalyticsService()
-    const isConnected = (analyticsService as any).weaviate?.isWeaviateConnected?.() ?? false
+    const isConnected = (analyticsService as unknown as { weaviate?: { isWeaviateConnected?: () => boolean } }).weaviate?.isWeaviateConnected?.() ?? false
 
     return NextResponse.json({
-      success:           true,
-      status:            "healthy",
+      success: true,
+      status: "healthy",
       weaviateConnected: isConnected,
-      timestamp:         new Date().toISOString(),
+      timestamp: new Date().toISOString(),
     })
   } catch (err) {
     console.error("[Weaviate] GET health check failed:", err)
     return NextResponse.json(
       { success: false, error: "Service unavailable" },
-      { status: 503 }
+      { status: 503 },
     )
   }
 }
@@ -157,14 +172,13 @@ export async function GET(request: NextRequest) {
 // ─── OPTIONS (preflight) ──────────────────────────────────────────────────────
 
 export async function OPTIONS() {
-  //  Restricted to known origin — not wildcard (*)
   return new NextResponse(null, {
     status: 204,
     headers: {
-      "Access-Control-Allow-Origin":  ALLOWED_ORIGIN,
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      "Access-Control-Max-Age":       "86400",  // cache preflight for 24h
+      "Access-Control-Max-Age": "86400",
     },
   })
 }

@@ -4,7 +4,13 @@ import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
-import { getCachedUserApiKey, invalidateUserDriftCache, setCachedUserApiKey } from "@/lib/cache/runtime-caches"
+import {
+  getCachedUserApiKey,
+  invalidateUserDriftCache,
+  invalidateUserSnapshotCache,
+  invalidateUserWeaviateCache,
+  setCachedUserApiKey,
+} from "@/lib/cache/runtime-caches"
 import { computeContentHash } from "@/utils/content-identity"
 import type { SecurityContext, QueryConfig, SearchResult } from "@/types/type"
 
@@ -309,12 +315,16 @@ async function executeQuery(
     })
     const snapshotCreateMs = performance.now() - snapshotCreateStartedAt
     invalidateUserDriftCache(user.$id)
+    invalidateUserSnapshotCache(user.$id)
+    invalidateUserWeaviateCache(user.$id)
 
 
     // ── Weaviate sync (non-critical) ──────────────────────────────────────────
     getWeaviateService()
       .then(w => w.initialize().then(() => w.syncSnapshot(snapshot)))
-      .then(() => undefined)
+      .then(() => {
+        invalidateUserWeaviateCache(user.$id)
+      })
       .catch(err => {
         console.error(
           `[QueryRun] Weaviate sync failed (non-critical) for snapshot ${snapshot.id}: ` +

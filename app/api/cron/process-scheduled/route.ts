@@ -16,6 +16,11 @@ import {
   computeConfigHash,
   computeCoverageGap,
 } from "@/utils/coverage-and-versioning"
+import {
+  invalidateUserDriftCache,
+  invalidateUserSnapshotCache,
+  invalidateUserWeaviateCache,
+} from "@/lib/cache/runtime-caches"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -313,12 +318,18 @@ async function executeOneQuery(
     })
 
 
+    invalidateUserDriftCache(query.userId)
+    invalidateUserSnapshotCache(query.userId)
+    invalidateUserWeaviateCache(query.userId)
+
     // Weaviate sync — fire-and-forget
     getWeaviateService()
       .then(w => {
         return w.initialize().then(() => w.syncSnapshot(snapshot))
       })
-      .then(() => undefined)
+      .then(() => {
+        invalidateUserWeaviateCache(query.userId)
+      })
       .catch(err => console.error(`[Cron:Weaviate] ❌ Sync failed for "${query.name}": ${formatError(err)}`))
 
     await databaseService.queryService.updateQuery(query.id, { lastRun: new Date() })

@@ -9,10 +9,14 @@ const MAX_CACHE_ENTRIES = 500
 const DEFAULT_USER_CACHE_TTL_MS = 45_000
 const DEFAULT_API_KEY_CACHE_TTL_MS = 300_000
 const DEFAULT_DRIFT_CACHE_TTL_MS = 300_000
+const DEFAULT_SNAPSHOTS_CACHE_TTL_MS = 300_000
+const DEFAULT_WEAVIATE_ANALYTICS_CACHE_TTL_MS = 300_000
 
 const verifiedUserCache = new Map<string, CacheEntry<unknown>>()
 const userApiKeyCache = new Map<string, CacheEntry<string>>()
 const driftResponseCache = new Map<string, CacheEntry<unknown>>()
+const analyticsSnapshotsCache = new Map<string, CacheEntry<unknown>>()
+const weaviateAnalyticsCache = new Map<string, CacheEntry<unknown>>()
 
 function pruneExpired<T>(store: Map<string, CacheEntry<T>>, now: number): void {
   if (store.size < MAX_CACHE_ENTRIES) return
@@ -127,5 +131,63 @@ export function invalidateUserDriftCache(userId: string): void {
   const prefix = `${userId}::`
   for (const key of driftResponseCache.keys()) {
     if (key.startsWith(prefix)) driftResponseCache.delete(key)
+  }
+}
+
+export function getCachedAnalyticsSnapshots<T>(userId: string, scope: string): T | null {
+  const key = `${userId}::${scope}`
+  const entry = analyticsSnapshotsCache.get(key)
+  if (!entry) return null
+  if (Date.now() >= entry.expiresAt) {
+    analyticsSnapshotsCache.delete(key)
+    return null
+  }
+  return entry.value as T
+}
+
+export function setCachedAnalyticsSnapshots<T>(
+  userId: string,
+  scope: string,
+  value: T,
+  ttlMs = DEFAULT_SNAPSHOTS_CACHE_TTL_MS,
+): void {
+  const now = Date.now()
+  pruneExpired(analyticsSnapshotsCache, now)
+  analyticsSnapshotsCache.set(`${userId}::${scope}`, { value, expiresAt: now + ttlMs })
+}
+
+export function invalidateUserSnapshotCache(userId: string): void {
+  const prefix = `${userId}::`
+  for (const key of analyticsSnapshotsCache.keys()) {
+    if (key.startsWith(prefix)) analyticsSnapshotsCache.delete(key)
+  }
+}
+
+export function getCachedWeaviateAnalytics<T>(userId: string, scope: string): T | null {
+  const key = `${userId}::${scope}`
+  const entry = weaviateAnalyticsCache.get(key)
+  if (!entry) return null
+  if (Date.now() >= entry.expiresAt) {
+    weaviateAnalyticsCache.delete(key)
+    return null
+  }
+  return entry.value as T
+}
+
+export function setCachedWeaviateAnalytics<T>(
+  userId: string,
+  scope: string,
+  value: T,
+  ttlMs = DEFAULT_WEAVIATE_ANALYTICS_CACHE_TTL_MS,
+): void {
+  const now = Date.now()
+  pruneExpired(weaviateAnalyticsCache, now)
+  weaviateAnalyticsCache.set(`${userId}::${scope}`, { value, expiresAt: now + ttlMs })
+}
+
+export function invalidateUserWeaviateCache(userId: string): void {
+  const prefix = `${userId}::`
+  for (const key of weaviateAnalyticsCache.keys()) {
+    if (key.startsWith(prefix)) weaviateAnalyticsCache.delete(key)
   }
 }

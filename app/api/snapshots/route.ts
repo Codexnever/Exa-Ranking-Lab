@@ -2,7 +2,11 @@
 import { after, type NextRequest, NextResponse } from "next/server"
 import { databaseService } from "@/app/services/database/database-service"
 import { getCurrentUser } from "@/lib/middleware/authentication/auth"
-import { invalidateUserDriftCache } from "@/lib/cache/runtime-caches"
+import {
+  invalidateUserDriftCache,
+  invalidateUserSnapshotCache,
+  invalidateUserWeaviateCache,
+} from "@/lib/cache/runtime-caches"
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -134,6 +138,8 @@ export async function POST(request: NextRequest) {
       },
     })
     invalidateUserDriftCache(user.$id)
+    invalidateUserSnapshotCache(user.$id)
+    invalidateUserWeaviateCache(user.$id)
 
 
     //  Trimmed access log — no full snapshot object with all results
