@@ -3,7 +3,19 @@ import { databaseService } from "@/app/services/database/database-service";
 import { analyzeDrift } from "@/app/logic/driftAnalyzer";
 import { getEmbeddingService } from "@/app/services/EmbeddingService";
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware";
+import { getCachedDriftResponse, setCachedDriftResponse } from "@/lib/cache/runtime-caches";
 import { SecurityContext } from "@/types/type";
+
+const DEFAULT_QUERY_SNAPSHOT_LIMIT = 30;
+const MIN_QUERY_SNAPSHOT_LIMIT = 2;
+const MAX_QUERY_SNAPSHOT_LIMIT = 200;
+
+function parseSnapshotLimit(raw: string | null): number {
+  if (!raw) return DEFAULT_QUERY_SNAPSHOT_LIMIT;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_QUERY_SNAPSHOT_LIMIT;
+  return Math.min(MAX_QUERY_SNAPSHOT_LIMIT, Math.max(MIN_QUERY_SNAPSHOT_LIMIT, parsed));
+}
 
 async function getSingleDriftHandler(
   request: NextRequest,
@@ -28,6 +40,21 @@ async function getSingleDriftHandler(
 
     // Measures the entire API request.
     const routeStartTime = performance.now();
+    const forceRefresh = request.nextUrl.searchParams.get("refresh") === "true";
+    const snapshotLimit = parseSnapshotLimit(request.nextUrl.searchParams.get("limit"));
+    const cacheScope = `single:${queryid}:${snapshotLimit}`;
+
+    if (!forceRefresh) {
+      const cached = getCachedDriftResponse<Record<string, unknown>>(userId, cacheScope);
+      if (cached) {
+        const totalMs = performance.now() - routeStartTime;
+        return NextResponse.json(cached, {
+          headers: {
+            "Server-Timing": `cache;dur=${totalMs.toFixed(1)};desc="hit", query;dur=0.0, snapshots;dur=0.0, drift;dur=0.0, total;dur=${totalMs.toFixed(1)}`,
+          },
+        });
+      }
+    }
 
     // ─────────────────────────────────────────────────────────────────────
     // Load query and snapshots in parallel (ownership verified before use)
@@ -42,7 +69,7 @@ async function getSingleDriftHandler(
         elapsedMs: performance.now() - queryLoadStartedAt,
       })),
       databaseService.snapshotService
-        .getSnapshots(queryid, userId)
+        .getSnapshots(queryid, userId, snapshotLimit)
         .then((value) => ({
           value,
           elapsedMs: performance.now() - snapshotFetchStartedAt,
@@ -80,6 +107,17 @@ async function getSingleDriftHandler(
     const snapshotFetchMs = snapshotsResult.elapsedMs;
 
 
+    const coverageSnapshots = snapshots.map((s) => ({
+      id: s.id,
+      timestamp: s.timestamp,
+      metadata: {
+        numRequested: s.metadata?.numRequested,
+        numReturned: s.metadata?.numReturned ?? s.results?.length ?? 0,
+        configHash: s.metadata?.configHash,
+      },
+      resultCount: s.results?.length ?? 0,
+    }));
+
     // ─────────────────────────────────────────────────────────────────────
     // Not enough data for a comparison
     // ─────────────────────────────────────────────────────────────────────
@@ -102,6 +140,7 @@ async function getSingleDriftHandler(
           contentStabilityRate: 0,
           totalProcessingTime: 0,
           routeProcessingTime: totalMs,
+          coverageSnapshots,
           metadata: {
             snapshotsAnalyzed: snapshots.length,
             processingTime: totalMs,
@@ -184,29 +223,36 @@ async function getSingleDriftHandler(
     // Response
     // ─────────────────────────────────────────────────────────────────────
 
-    return NextResponse.json(
-      {
-        ...driftResult,
+    const payload = {
+      ...driftResult,
 
-        // Per-request cache metric.
-        // This replaces the global L1 cache hit rate returned by analyzeDrift.
-        averageCacheHitRate: requestCacheHitRate,
+      // Per-request cache metric.
+      // This replaces the global L1 cache hit rate returned by analyzeDrift.
+      averageCacheHitRate: requestCacheHitRate,
 
-        // Full HTTP request timing.
-        routeProcessingTime,
+      // Full HTTP request timing.
+      routeProcessingTime,
 
-        metadata: {
-          snapshotsAnalyzed: snapshots.length,
+      // Lightweight coverage series so the detail page avoids a second full /api/snapshots fetch.
+      coverageSnapshots,
 
-          processingTime: routeProcessingTime,
+      metadata: {
+        snapshotsAnalyzed: snapshots.length,
+        snapshotLimit,
 
-          timestamp: new Date().toISOString(),
+        processingTime: routeProcessingTime,
 
-          queryId: queryid,
+        timestamp: new Date().toISOString(),
 
-          userId,
-        },
+        queryId: queryid,
+
+        userId,
       },
+    };
+    setCachedDriftResponse(userId, cacheScope, payload);
+
+    return NextResponse.json(
+      payload,
       {
         headers: {
           "Server-Timing": `query;dur=${queryLoadMs.toFixed(1)}, snapshots;dur=${snapshotFetchMs.toFixed(1)}, drift;dur=${driftCalculationMs.toFixed(1)}, total;dur=${routeProcessingTime.toFixed(1)}`,

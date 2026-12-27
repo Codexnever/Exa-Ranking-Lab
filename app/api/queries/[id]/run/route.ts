@@ -4,7 +4,7 @@ import { databaseService } from "@/app/services/database/database-service"
 import { databases, DATABASE_ID, COLLECTIONS, Query, ID } from "@/app/server/appwrite/appwrite-server"
 import { ExaClient } from "@/app/server/exa/exa-client"
 import { withEnhancedSecurity } from "@/lib/middleware/security/security-middleware"
-import { getCachedUserApiKey, setCachedUserApiKey } from "@/lib/cache/runtime-caches"
+import { getCachedUserApiKey, invalidateUserDriftCache, setCachedUserApiKey } from "@/lib/cache/runtime-caches"
 import { computeContentHash } from "@/utils/content-identity"
 import type { SecurityContext, QueryConfig, SearchResult } from "@/types/type"
 
@@ -308,6 +308,7 @@ async function executeQuery(
       timestamp: new Date(),
     })
     const snapshotCreateMs = performance.now() - snapshotCreateStartedAt
+    invalidateUserDriftCache(user.$id)
 
 
     // ── Weaviate sync (non-critical) ──────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis"
 import { sha256 } from "@/utils/hashing"
-export type EmbeddingProvider = "gemini" | "openai"
+export type EmbeddingProvider = "cloudflare" | "gemini" | "openai"
 
 export interface EmbeddingCacheNamespace {
   provider: EmbeddingProvider

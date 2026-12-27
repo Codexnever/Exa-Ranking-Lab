@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { DriftTimeline } from "@/components/driftAnalyzer/drift-timeline";
 import { DriftBadge } from "@/components/driftAnalyzer/drift-badge";
 import { DecomposedDriftChart } from "@/components/driftAnalyzer/DecomposedDriftChart";
-import { CoverageGapChart }     from "@/components/driftAnalyzer/CoverageGapChart";
+import { CoverageGapChart, type CoverageSnapshotPoint } from "@/components/driftAnalyzer/CoverageGapChart";
 import {
   Loader2,
   AlertTriangle,
@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/middleware/authentication/auth-context";
 import { useSecureApi } from "@/lib/api/use-secureApi";
-import type { DriftAnalysisResult, RankingSnapshot } from "@/types/type";
+import type { DriftAnalysisResult } from "@/types/type";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -34,9 +34,10 @@ interface EnhancedDriftResult extends DriftAnalysisResult {
   averageCacheHitRate:  number;
   totalProcessingTime:  number;
   routeProcessingTime?: number;
+  coverageSnapshots?:   CoverageSnapshotPoint[];
   // ✅ FIX: added missing fields that were referenced at runtime but not
   // declared — caused "embeddingMode is not defined" browser error
-  embeddingMode?:       "gemini" | "openai" | "position-only";
+  embeddingMode?:       "cloudflare" | "gemini" | "openai" | "position-only";
   totalResultsCompared?: number;
   contentStabilityRate?: number;
   decomposedDrift?:     {
@@ -60,9 +61,11 @@ interface EnhancedDriftResult extends DriftAnalysisResult {
 }
 
 const EMBEDDING_MODE_LABELS: Record<string, { label: string; color: string }> = {
-  gemini:          { label: "Gemini AI",     color: "text-purple-600" },
-  minilm:          { label: "MiniLM",        color: "text-blue-600"   },
-  "position-only": { label: "Position Only", color: "text-amber-600"  },
+  cloudflare:      { label: "Qwen3 0.6B (CF)", color: "text-orange-600" },
+  gemini:          { label: "Gemini AI",       color: "text-purple-600" },
+  openai:          { label: "OpenAI",          color: "text-green-600"  },
+  minilm:          { label: "MiniLM",          color: "text-blue-600"   },
+  "position-only": { label: "Position Only",   color: "text-amber-600"  },
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -79,7 +82,7 @@ export default function QueryDriftPage({
   const [driftResult, setDriftResult] = useState<EnhancedDriftResult | null>(null);
   //  FIX: snapshots state added — CoverageGapChart needs this but it was
   // never fetched or stored, causing ReferenceError: snapshots is not defined
-  const [snapshots,   setSnapshots]   = useState<RankingSnapshot[]>([]);
+  const [snapshots,   setSnapshots]   = useState<CoverageSnapshotPoint[]>([]);
   const [loading,     setLoading]     = useState(true);
   const [error,       setError]       = useState<string | null>(null);
 
@@ -105,31 +108,22 @@ export default function QueryDriftPage({
         setLoading(true);
         setError(null);
 
-        // Fetch drift result and snapshots in parallel
-        const [driftData, snapshotsData] = await Promise.all([
-          secureCall("GET", `/drift/${queryId}`),
-          secureCall("GET", `/snapshots?queryId=${queryId}`),
-        ]);
+        // Single API request — /api/drift/[queryId] now returns lightweight coverageSnapshots
+        // so we avoid downloading all full snapshot results twice from Appwrite.
+        const driftData = await secureCall("GET", `/drift/${queryId}`);
 
         const drift = driftData instanceof Response
           ? await driftData.json()
           : driftData;
 
-        const snaps = snapshotsData instanceof Response
-          ? await snapshotsData.json()
-          : snapshotsData;
-
         if (drift && typeof drift === "object") {
-          setDriftResult(drift as EnhancedDriftResult);
+          const enhanced = drift as EnhancedDriftResult;
+          setDriftResult(enhanced);
+          if (Array.isArray(enhanced.coverageSnapshots)) {
+            setSnapshots(enhanced.coverageSnapshots);
+          }
         } else {
           throw new Error("Invalid drift response format");
-        }
-
-        //  Store snapshots for CoverageGapChart
-        if (Array.isArray(snaps)) {
-          setSnapshots(snaps);
-        } else if (Array.isArray(snaps?.documents)) {
-          setSnapshots(snaps.documents);
         }
       } catch (err) {
         console.error("Failed to fetch drift data:", err);

@@ -156,9 +156,14 @@ export function withEnhancedSecurity(
       // Execute handler with context
       const response = await handler(request, context, ...args)
       
-      // Record successful operation for rate limiting
+      // Record successful operation for rate limiting (only writes to Redis if skipSuccessfulReqs is enabled)
       if (response.status < 400 && options.rateLimit) {
-        RateLimiter.recordSuccess(context.user.$id, context.endpoint, options.rateLimit.keyGenerator)
+        RateLimiter.recordSuccess(
+          context.user.$id,
+          context.endpoint,
+          options.rateLimit.keyGenerator,
+          options.rateLimit,
+        )
       }
 
       applySecurityHeaders(response)

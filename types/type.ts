@@ -2,7 +2,7 @@
 import { ContentAnomalyObservation } from "@/components/analytics/content-anomaly-evidence"
 import type { Models } from "appwrite"
 
-export type EmbeddingMode = "gemini" | "openai" | "position-only"
+export type EmbeddingMode = "cloudflare" | "gemini" | "openai" | "position-only"
 
 // ============================================================================
 // QUERY & SEARCH

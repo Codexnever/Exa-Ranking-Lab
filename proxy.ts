@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, userAgent } from "next/server";
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const jwt = request.cookies.get("appwrite_jwt")?.value;
 
@@ -48,7 +48,7 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
   } catch (err) {
-    console.error("[middleware] JWT verify failed:", err instanceof Error ? err.message : "Unknown error");
+    console.error("[proxy] JWT verify failed:", err instanceof Error ? err.message : "Unknown error");
     const loginUrl = new URL("/auth", request.url);
     loginUrl.searchParams.set("returnTo", pathname);
     return NextResponse.redirect(loginUrl);

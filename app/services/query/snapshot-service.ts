@@ -100,7 +100,9 @@ export class SnapshotService {
         return filtered
       }
 
-      const PAGE_SIZE = 25
+      // Composite indexes (idx_user_timestamp, idx_user_query_timestamp) are live,
+      // so 100/page fetches typical histories in 1 cursor round trip instead of 3-4.
+      const PAGE_SIZE = 100
       const baseQueries = [Query.orderDesc("timestamp")]
       if (queryId) baseQueries.push(Query.equal("queryId", queryId))
       if (userId)  baseQueries.push(Query.equal("userId",  userId))

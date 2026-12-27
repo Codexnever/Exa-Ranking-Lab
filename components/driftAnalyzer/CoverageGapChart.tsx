@@ -9,8 +9,20 @@ import { AlertTriangle, CheckCircle, TrendingDown } from "lucide-react"
 import { analyzeCoverageTrend, type CoverageGapMetric } from "@/utils/coverage-and-versioning"
 import type { RankingSnapshot } from "@/types/type"
 
+export interface CoverageSnapshotPoint {
+  id?: string
+  timestamp: Date | string
+  metadata?: {
+    numRequested?: number
+    numReturned?: number
+    configHash?: string
+  }
+  resultCount?: number
+  results?: Array<unknown>
+}
+
 interface CoverageGapChartProps {
-  snapshots:   RankingSnapshot[]
+  snapshots:   Array<RankingSnapshot | CoverageSnapshotPoint>
   queryName:   string
 }
 
@@ -39,7 +51,12 @@ export function CoverageGapChart({ snapshots, queryName }: CoverageGapChartProps
       .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
       .map(s => {
         const numRequested = s.metadata?.numRequested ?? 0
-        const numReturned  = s.results?.length ?? 0
+        const numReturned  =
+          typeof s.metadata?.numReturned === "number"
+            ? s.metadata.numReturned
+            : "resultCount" in s && typeof s.resultCount === "number"
+              ? s.resultCount
+              : s.results?.length ?? 0
         const gap          = Math.max(0, numRequested - numReturned)
         const gapRate      = numRequested > 0 ? (gap / numRequested) * 100 : 0
         const coveragePct  = numRequested > 0 ? (numReturned / numRequested) * 100 : 0

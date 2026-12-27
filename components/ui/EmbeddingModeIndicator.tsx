@@ -21,25 +21,31 @@ const MODE_CONFIG: Record<EmbeddingMode, {
   icon:     typeof Brain
   warning?: string
 }> = {
+  cloudflare: {
+    label:   "Qwen3 0.6B (CF)",
+    detail:  "Using @cf/qwen/qwen3-embedding-0.6b on Cloudflare Workers AI (primary, 1024-dim)",
+    color:   "text-orange-700",
+    bgColor: "bg-orange-50",
+    icon:    Brain,
+  },
   gemini: {
     label:   "Gemini",
-    detail:  "Using gemini-embedding-2-preview (primary model)",
+    detail:  "Using gemini-embedding-2-preview (768-dim fallback)",
     color:   "text-purple-700",
     bgColor: "bg-purple-50",
     icon:    Brain,
   },
   openai: {
-  label: "OpenAI",
-  detail: "OpenAI unavailable — using local OpenAI fallback",
-  color: "text-blue-700",
-  bgColor: "bg-blue-50",
-  icon: Zap,
-  warning:
-    "Primary embedding model (Gemini) is unavailable. Semantic analysis is running on the OpenAI fallback.",
-},
+    label:   "OpenAI",
+    detail:  "Using text-embedding-3-small (768-dim fallback)",
+    color:   "text-blue-700",
+    bgColor: "bg-blue-50",
+    icon:    Zap,
+    warning: "Primary embedding providers are unavailable. Semantic analysis is running on the OpenAI fallback.",
+  },
   "position-only": {
     label:   "Position Only",
-    detail:  "Both AI providers unavailable — semantic analysis disabled",
+    detail:  "All embedding providers unavailable — semantic analysis disabled",
     color:   "text-amber-700",
     bgColor: "bg-amber-50",
     icon:    AlertTriangle,
@@ -53,7 +59,7 @@ export function EmbeddingModeIndicator({
   persistentCacheSize,
   compact = false,
 }: EmbeddingModeIndicatorProps) {
-  const config  = MODE_CONFIG[mode] ?? MODE_CONFIG["gemini"]
+  const config  = MODE_CONFIG[mode] ?? MODE_CONFIG["cloudflare"]
   const ModeIcon = config.icon
   const hitPct  = typeof cacheHitRate === "number" ? Math.round(cacheHitRate * 100) : null
 
@@ -94,7 +100,7 @@ export function EmbeddingModeIndicator({
             Degraded
           </Badge>
         )}
-        {mode === "openai" && (
+        {(mode === "openai" || mode === "gemini") && (
           <Badge variant="secondary" className="text-xs ml-auto bg-blue-100 text-blue-700">
             Fallback
           </Badge>

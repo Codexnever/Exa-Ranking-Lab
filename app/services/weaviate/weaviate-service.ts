@@ -683,8 +683,8 @@ export class WeaviateService {
     if (this._v3Client) return this._v3Client
     if (this._v3ClientPromise) return this._v3ClientPromise
 
-    const configuredUrl = process.env.WEAVIATE_URL?.trim() ?? ""
-    const apiKey = process.env.WEAVIATE_API_KEY?.trim() ?? ""
+    const configuredUrl = (process.env.WEAVIATE_URL ?? "").trim().replace(/^["']|["']$/g, "")
+    const apiKey = (process.env.WEAVIATE_API_KEY ?? "").trim().replace(/^["']|["']$/g, "")
     if (!configuredUrl) throw new Error("[WeaviateService] WEAVIATE_URL not set")
     if (!apiKey) throw new Error("[WeaviateService] WEAVIATE_API_KEY not set")
     const origin = /^https?:\/\//i.test(configuredUrl) ? configuredUrl : `https://${configuredUrl}`
@@ -828,20 +828,54 @@ export class WeaviateService {
   }
 
   private async _doInitialize(): Promise<void> {
-    const rawUrl = (process.env.WEAVIATE_URL ?? "").trim()
-    const key = (process.env.WEAVIATE_API_KEY ?? "").trim()
+    const rawUrl = (process.env.WEAVIATE_URL ?? "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
+    const key = (process.env.WEAVIATE_API_KEY ?? "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
 
     if (!rawUrl) throw new Error("[WeaviateService] WEAVIATE_URL not set")
     if (!key) throw new Error("[WeaviateService] WEAVIATE_API_KEY not set")
 
-    // Normalize host for weaviate-ts-client (expects bare hostname, no scheme or trailing slash/v1)
-    const host = rawUrl
-      .replace(/^https?:\/\//i, "")
-      .replace(/\/+$/, "")
-      .replace(/\/v1$/i, "")
+    // Extract bare hostname cleanly (handles https://, quotes, trailing /, /v1, or extra paths)
+    const withScheme = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
+    let host: string
+    try {
+      host = new URL(withScheme).host
+    } catch {
+      host = rawUrl.replace(/^https?:\/\//i, "").replace(/\/.*$/, "")
+    }
 
     // Fail fast if Gemini key missing
     getGeminiApiKey()
+
+    // Direct GET /v1/meta without Content-Type header avoids 415 from strict proxies/Node fetch
+    // and logs the exact hostname + status + body (never the API key) on failure.
+    const metaUrl = `https://${host}/v1/meta`
+    const metaRes = await this.withRetry(
+      async () => {
+        const res = await fetch(metaUrl, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${key}`,
+            Accept: "application/json",
+            "X-Request-Timeout": this.CONNECTION_TIMEOUT.toString(),
+          },
+          signal: AbortSignal.timeout(this.CONNECTION_TIMEOUT),
+        })
+        if (!res.ok) {
+          const body = await res.text().catch(() => "")
+          const err = new Error(
+            `[WeaviateService] GET ${metaUrl} failed (${res.status}): ${body.slice(0, 200)}`
+          ) as Error & { status?: number }
+          err.status = res.status
+          throw err
+        }
+        return res.json() as Promise<Record<string, any>>
+      },
+      "Connection test",
+    )
 
     this._client = weaviate.client({
       scheme: "https",
@@ -852,20 +886,10 @@ export class WeaviateService {
       },
     })
 
-
-    const meta = await this.withRetry(
-      () => this._client.misc.metaGetter().do(),
-      "Connection test",
-    )
-
     const version =
-      (meta as any)?.version ??
-      (meta as any)?.info?.version ??
+      metaRes?.version ??
+      metaRes?.info?.version ??
       "unknown"
-
-
-    // Useful metadata, but avoid dumping the whole response if it contains
-    // unnecessary/internal information.
 
     await this.ensureSchema(version)
 
@@ -1031,8 +1055,8 @@ export class WeaviateService {
   // ── Retry helper ───────────────────────────────────────────────────────────
 
   private async updateClassDefinition(classDefinition: WeaviateClassDefinition): Promise<void> {
-    const configuredUrl = process.env.WEAVIATE_URL?.trim() ?? ""
-    const apiKey = process.env.WEAVIATE_API_KEY?.trim() ?? ""
+    const configuredUrl = (process.env.WEAVIATE_URL ?? "").trim().replace(/^["']|["']$/g, "")
+    const apiKey = (process.env.WEAVIATE_API_KEY ?? "").trim().replace(/^["']|["']$/g, "")
     const origin = /^https?:\/\//i.test(configuredUrl) ? configuredUrl : `https://${configuredUrl}`
     const response = await fetch(`${origin.replace(/\/$/, "")}/v1/schema/${encodeURIComponent(COLLECTION_NAME)}`, {
       method: "PUT",

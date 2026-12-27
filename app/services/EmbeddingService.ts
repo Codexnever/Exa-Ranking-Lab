@@ -1,22 +1,31 @@
 import { EmbeddingCache, type EmbeddingCacheNamespace, type EmbeddingCacheRequest, createEmbeddingCacheFromEnvironment } from "./embedding/embedding-cache"
 
+const CLOUDFLARE_MODEL = "@cf/qwen/qwen3-embedding-0.6b"
+const CLOUDFLARE_DIMENSIONS = 1024
+const CLOUDFLARE_BATCH_LIMIT = 50
 const GEMINI_MODEL = "gemini-embedding-2-preview"
 const OPENAI_MODEL = "text-embedding-3-small"
 const OUTPUT_DIMENSIONS = 768
 const MAX_CHARS = 16_000
 const BATCH_LIMIT = 100
 
-const namespace = (provider: "gemini" | "openai", model: string): EmbeddingCacheNamespace => ({
+const namespace = (
+  provider: "cloudflare" | "gemini" | "openai",
+  model: string,
+  dimensions = OUTPUT_DIMENSIONS,
+  preparationVersion = "sentence-similarity-v1",
+): EmbeddingCacheNamespace => ({
   provider,
   model,
   task: "sentence-similarity",
-  dimensions: OUTPUT_DIMENSIONS,
-  preparationVersion: "sentence-similarity-v1",
+  dimensions,
+  preparationVersion,
 })
+const CLOUDFLARE_NAMESPACE = namespace("cloudflare", CLOUDFLARE_MODEL, CLOUDFLARE_DIMENSIONS, "qwen3-v1")
 const GEMINI_NAMESPACE = namespace("gemini", GEMINI_MODEL)
 const OPENAI_NAMESPACE = namespace("openai", OPENAI_MODEL)
 
-export type EmbeddingMode = "gemini" | "openai" | "position-only"
+export type EmbeddingMode = "cloudflare" | "gemini" | "openai" | "position-only"
 export interface EmbeddingResult { vector: number[]; mode: EmbeddingMode; cached: boolean }
 export interface BatchEmbeddingResult {
   vectors: (number[] | null)[]
@@ -25,6 +34,7 @@ export interface BatchEmbeddingResult {
   cacheMisses: number
 }
 export interface EmbeddingProviders {
+  cloudflare?(texts: string[]): Promise<number[][]>
   gemini(texts: string[]): Promise<number[][]>
   openai(texts: string[]): Promise<number[][]>
 }
@@ -37,13 +47,40 @@ export class EmbeddingService {
   constructor(options: EmbeddingServiceOptions = {}) {
     this.cache = options.cache ?? createEmbeddingCacheFromEnvironment()
     this.providers = options.providers ?? {
+      cloudflare: texts => this.callCloudflareBatch(texts),
       gemini: texts => this.callGeminiBatch(texts),
       openai: texts => this.callOpenAIBatch(texts),
     }
   }
 
+  private hasCloudflareConfig(): boolean {
+    return Boolean(
+      process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+      process.env.CLOUDFLARE_API_TOKEN?.trim(),
+    )
+  }
+
   async embed(text: string, contentHash?: string): Promise<EmbeddingResult> {
     const identity = contentHash ?? this.prepareText(text)
+    const shouldTryCloudflare =
+      Boolean(this.providers.cloudflare) &&
+      (this.providers.cloudflare !== undefined && this.hasCloudflareConfig())
+
+    if (shouldTryCloudflare && this.providers.cloudflare) {
+      const cfRequest = this.request(CLOUDFLARE_NAMESPACE, identity)
+      let cfCalled = false
+      try {
+        const [vector] = await this.cache.resolveMany([cfRequest], () => {
+          cfCalled = true
+          return this.providers.cloudflare!([text])
+        })
+        if (!vector) throw new Error("Cloudflare embedding was unavailable")
+        return { vector, mode: "cloudflare", cached: !cfCalled }
+      } catch (error) {
+        this.logFailure("Cloudflare", error)
+      }
+    }
+
     const geminiRequest = this.request(GEMINI_NAMESPACE, identity)
     let geminiCalled = false
     try {
@@ -77,6 +114,37 @@ export class EmbeddingService {
     if (!texts.length) return { vectors: [], mode: "gemini", cacheHits: 0, cacheMisses: 0 }
 
     const identities = texts.map((text, index) => contentHashes?.[index] ?? this.prepareText(text))
+
+    // Primary: Cloudflare Workers AI Qwen3-0.6B (1024-dim, separate cache namespace).
+    // If any chunk fails, fall back cleanly to Gemini/OpenAI so we never mix 1024-dim and 768-dim vectors.
+    if (this.providers.cloudflare && this.hasCloudflareConfig()) {
+      const cfRequests = identities.map(identity => this.request(CLOUDFLARE_NAMESPACE, identity))
+      const cfCached = await this.cache.getMany(cfRequests)
+      const cfMissing = cfCached.flatMap((value, index) => (value ? [] : [index]))
+      const cfHits = texts.length - cfMissing.length
+      if (!cfMissing.length) {
+        return { vectors: cfCached, mode: "cloudflare", cacheHits: cfHits, cacheMisses: 0 }
+      }
+      const cfTextByRequest = new Map(cfMissing.map(index => [cfRequests[index], texts[index]] as const))
+      const cfTextForRequest = (request: EmbeddingCacheRequest): string => {
+        const text = cfTextByRequest.get(request)
+        if (text === undefined) throw new Error("Embedding cache returned an unrecognized request")
+        return text
+      }
+      try {
+        const missRequests = cfMissing.map(index => cfRequests[index])
+        const missVectors = await this.cache.resolveMany(
+          missRequests,
+          unresolved => this.providers.cloudflare!(unresolved.map(cfTextForRequest)),
+          new Array(missRequests.length).fill(null),
+        )
+        cfMissing.forEach((index, offset) => { cfCached[index] = missVectors[offset] })
+        return { vectors: cfCached, mode: "cloudflare", cacheHits: cfHits, cacheMisses: cfMissing.length }
+      } catch (error) {
+        this.logFailure("Cloudflare batch", error)
+      }
+    }
+
     const requests = identities.map(identity => this.request(GEMINI_NAMESPACE, identity))
     const geminiCached = await this.cache.getMany(requests)
     const missing = geminiCached.flatMap((value, index) => (value ? [] : [index]))
@@ -158,19 +226,59 @@ export class EmbeddingService {
     return { namespace: namespaceValue, identity }
   }
 
-  private assertBatch(vectors: Array<number[] | undefined | null>, expected: number): asserts vectors is number[][] {
+  private assertBatch(
+    vectors: Array<number[] | undefined | null>,
+    expected: number,
+    expectedDimensions = OUTPUT_DIMENSIONS,
+  ): asserts vectors is number[][] {
 
     if (vectors.length !== expected) throw new Error(`Embedding provider returned an incomplete batch (expected ${expected}, got ${vectors.length})`)
    
       vectors.forEach((vector, index) => {
       if (!vector) throw new Error(`Embedding provider returned no vector for item ${index}`)
-      if (vector.length !== OUTPUT_DIMENSIONS) throw new Error(`Embedding provider returned wrong dimensions for item ${index} (expected ${OUTPUT_DIMENSIONS}, got ${vector.length})`)
+      if (vector.length !== expectedDimensions) throw new Error(`Embedding provider returned wrong dimensions for item ${index} (expected ${expectedDimensions}, got ${vector.length})`)
       if (vector.some(value => !Number.isFinite(value))) throw new Error(`Embedding provider returned a non-finite value for item ${index}`)
     })
   }
 
   private prepareText(text: string): string {
     return `task: sentence similarity | query: ${text.slice(0, MAX_CHARS)}`
+  }
+
+  private async callCloudflareBatch(texts: string[]): Promise<number[][]> {
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim().replace(/^["']|["']$/g, "")
+    const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim().replace(/^["']|["']$/g, "")
+    if (!accountId || !apiToken) {
+      throw new Error("CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN not set")
+    }
+
+    const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${CLOUDFLARE_MODEL}`
+    const results: Array<number[] | undefined> = []
+
+    for (let index = 0; index < texts.length; index += CLOUDFLARE_BATCH_LIMIT) {
+      const chunk = texts.slice(index, index + CLOUDFLARE_BATCH_LIMIT).map(text => text.slice(0, MAX_CHARS))
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiToken}`,
+        },
+        body: JSON.stringify({ text: chunk }),
+      })
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => "")
+        throw new Error(`Cloudflare embedding request failed (${response.status}): ${errorBody.slice(0, 500)}`)
+      }
+      const payload = await response.json() as { success?: boolean; result?: { data?: number[][] }; errors?: unknown[] }
+      const batch = payload?.result?.data
+      if (payload?.success === false || !Array.isArray(batch)) {
+        throw new Error(`Cloudflare response missing 'result.data' array`)
+      }
+      results.push(...batch)
+    }
+
+    this.assertBatch(results, texts.length, CLOUDFLARE_DIMENSIONS)
+    return results
   }
 
   private async callGeminiBatch(texts: string[]): Promise<number[][]> {
