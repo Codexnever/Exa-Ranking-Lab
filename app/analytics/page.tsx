@@ -2990,9 +2990,7 @@ const anomalySummary =
                       stableQueries
                     }
                     snapshots={
-                      analyticsData
-                        .filteredSnapshots ??
-                      []
+                      stableSnapshots
                     }
                     semanticAnalytics={
                       effectiveSemanticInsights

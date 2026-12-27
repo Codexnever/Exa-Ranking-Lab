@@ -451,14 +451,14 @@ export class EnhancedAnalyticsService extends AnalyticsService {
 
   private calculatePerformanceInsights(contentAnomalies: any[], semanticClusters: any[]) {
     const high        = contentAnomalies.filter(a => a.anomalyScore > 2).length
-    const detAccuracy = contentAnomalies.length > 0 ? (high / contentAnomalies.length) * 100 : 85
+    const detAccuracy = contentAnomalies.length > 0 ? (high / contentAnomalies.length) * 100 : 0
 
     const avgCoherence = semanticClusters.length > 0
       ? semanticClusters.reduce((s, c) => s + (c.coherence ?? 0), 0) / semanticClusters.length
-      : 0.8
+      : 0
 
     const balanced = semanticClusters.filter(c => (c.size ?? 0) > 1 && (c.coherence ?? 0) > 0.6).length
-    const searchEff = semanticClusters.length > 0 ? (balanced / semanticClusters.length) * 100 : 80
+    const searchEff = semanticClusters.length > 0 ? (balanced / semanticClusters.length) * 100 : 0
 
     const cacheStats   = this.weaviateService.getCacheStats()
     const cacheHitRate = (cacheStats.hitRate ?? 0) * 100

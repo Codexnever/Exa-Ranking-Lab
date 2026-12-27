@@ -691,7 +691,7 @@ export class WeaviateService {
 
     this._v3ClientPromise = import("weaviate-client")
       .then(async mod => {
-        const weaviateV3 = mod.default
+        const weaviateV3 = (mod.default ?? mod) as typeof mod.default
         const client = await weaviateV3.connectToWeaviateCloud(origin, {
           authCredentials: new weaviateV3.ApiKey(apiKey),
           skipInitChecks: true,
@@ -701,7 +701,7 @@ export class WeaviateService {
             insert: Math.ceil(this.CONNECTION_TIMEOUT / 1000),
           },
         })
-        this._v3Filters = mod.Filters
+        this._v3Filters = mod.Filters ?? (weaviateV3 as unknown as { Filters: typeof mod.Filters }).Filters
         this._v3Client = client
         return client
       })
